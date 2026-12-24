@@ -1,0 +1,31 @@
+<!DOCTYPE html>
+<html lang="de"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width"><title>Vorschau Spinnen-Pilot</title>
+<style>body{margin:16px;font-family:Roboto,Segoe UI,sans-serif;background:#f3f3f3;--secondary-background-color:#ececec;--secondary-text-color:#666;--primary-color:#0a7ea4}
+ha-card{display:block;background:#fff;border-radius:12px}#cards{display:grid;grid-template-columns:repeat(auto-fit,minmax(340px,1fr));gap:16px;margin-top:16px}</style></head>
+<body><div id="over"></div><div id="cards"></div>
+<script type="module">
+import "/custom_components/spinnen_pilot/frontend/spinnen-pilot.js";
+const ago = (d) => new Date(Date.now() - d * 864e5).toISOString().replace("Z", "+00:00");
+const day = (d) => { const x = new Date(Date.now() + d * 864e5); return `${x.getFullYear()}-${String(x.getMonth() + 1).padStart(2, "0")}-${String(x.getDate()).padStart(2, "0")}`; };
+const mk = (id, name, o = {}) => ({ entry_id: id, name, species: "Phidippus regius", sex: "unknown", stage: "unknown", color: "auto", foods: ["Fruchtfliegen", "Goldfliegen"], temp: 26.4, hum: 56, state: "ok", warnings: [], premoult: false, paused_until: null, last_fed: ago(2), next_feeding: day(2), last_moult: null, instar: null, last_spray: null, ...o });
+const spiders = [
+  mk("a", "Terrarium 1 Luna", { color: "orange", stage: "adult", sex: "female" }),
+  mk("b", "Terrarium 2 Milo", { color: "grey", state: "hungry", next_feeding: day(-1) }),
+  mk("c", "Terrarium 3 Coco", { state: "premoult", premoult: true, next_feeding: null, last_moult: ago(33), instar: 7 }),
+  mk("d", "Terrarium 2.1 <b>Test</b>", { sex: "male", state: "warning", warnings: ["Zu kalt: 19,0 °C"], paused_until: ago(-0.1), last_spray: ago(0) }),
+];
+const logs = {};
+const hass = { language: "de", states: { "sun.sun": { state: location.hash === "#nacht" ? "below_horizon" : "above_horizon" } }, callWS: async (m) => {
+  if (m.type.endsWith("/list")) return structuredClone(spiders);
+  const l = (logs[m.entry_id] ||= []);
+  if (m.type.endsWith("/log")) return l.slice(0, m.limit);
+  if (m.type.endsWith("/log_add")) { const e = { id: String(Math.random()), ts: m.ts || new Date().toISOString(), kind: m.kind, text: m.text || "", label: m.kind, data: m.instar ? { instar: m.instar } : undefined }; l.unshift(e); window.lastMsg = m; return e; }
+  if (m.type.endsWith("/log_delete")) { logs[m.entry_id] = l.filter((e) => e.id !== m.log_id); return null; }
+  if (m.type.endsWith("/premoult")) { const s = spiders.find((x) => x.entry_id === m.entry_id); s.premoult = m.on; s.state = m.on ? "premoult" : "ok"; return null; }
+  throw new Error("unbekannt");
+} };
+const put = (tag, to, cfg) => { const c = document.createElement(tag); c.setConfig(cfg); c.hass = hass; to.append(c); };
+put("spinnen-pilot-overview-card", over, {});
+for (const s of spiders) put("spinnen-pilot-card", cards, { spider: s.entry_id });
+put("spinnen-pilot-log-card", cards, { spider: "a" });
+</script></body></html>

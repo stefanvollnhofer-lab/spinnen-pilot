@@ -1,0 +1,78 @@
+{
+  "title": "Spinnen-Pilot",
+  "config": {
+    "step": {
+      "user": {
+        "title": "Neue Spinne",
+        "data": {
+          "name": "Name",
+          "species": "Art",
+          "sex": "Geschlecht",
+          "stage": "Alter",
+          "color": "Farbe im Bild",
+          "temp_entity": "Temperatursensor",
+          "hum_entity": "Feuchtesensor",
+          "temp_low": "Warnung unter",
+          "temp_high": "Warnung über",
+          "hum_low": "Zu trocken unter",
+          "hum_high": "Zu feucht über",
+          "spray_detect": "Besprühen automatisch erkennen",
+          "spray_rise": "Erkennen ab einem Anstieg von",
+          "spray_pause_h": "Feuchte-Warnungen nach dem Besprühen pausieren",
+          "feed_days": "Füttern alle",
+          "moult_wait_days": "Nach einer Häutung nicht füttern für",
+          "foods": "Futtertiere (mit Komma getrennt)",
+          "remind_at": "Uhrzeit der Futter-Erinnerung",
+          "notify": "Warnungen und Erinnerungen an (leer = nur in Home Assistant)"
+        }
+      }
+    },
+    "error": {"limits": "Die untere Grenze muss kleiner sein als die obere."}
+  },
+  "options": {
+    "step": {
+      "init": {
+        "title": "Spinne bearbeiten",
+        "data": {
+          "species": "Art",
+          "sex": "Geschlecht",
+          "stage": "Alter",
+          "color": "Farbe im Bild",
+          "temp_entity": "Temperatursensor",
+          "hum_entity": "Feuchtesensor",
+          "temp_low": "Warnung unter",
+          "temp_high": "Warnung über",
+          "hum_low": "Zu trocken unter",
+          "hum_high": "Zu feucht über",
+          "spray_detect": "Besprühen automatisch erkennen",
+          "spray_rise": "Erkennen ab einem Anstieg von",
+          "spray_pause_h": "Feuchte-Warnungen nach dem Besprühen pausieren",
+          "feed_days": "Füttern alle",
+          "moult_wait_days": "Nach einer Häutung nicht füttern für",
+          "foods": "Futtertiere (mit Komma getrennt)",
+          "remind_at": "Uhrzeit der Futter-Erinnerung",
+          "notify": "Warnungen und Erinnerungen an (leer = nur in Home Assistant)"
+        }
+      }
+    },
+    "error": {"limits": "Die untere Grenze muss kleiner sein als die obere."}
+  },
+  "selector": {
+    "sex": {"options": {"unknown": "Unbekannt", "female": "Weibchen", "male": "Männchen"}},
+    "stage": {"options": {"unknown": "Unbekannt", "spiderling": "Spiderling", "juvenile": "Jungtier", "subadult": "Subadult", "adult": "Adult"}},
+    "color": {"options": {"auto": "Automatisch", "grey": "Grau", "orange": "Orange", "brown": "Braun", "black": "Schwarz"}}
+  },
+  "entity": {
+    "sensor": {
+      "state": {"name": "Zustand", "state": {"ok": "Alles gut", "hungry": "Futter fällig", "premoult": "Häutungsruhe", "warning": "Warnung"}},
+      "last_fed": {"name": "Letzte Fütterung"},
+      "last_moult": {"name": "Letzte Häutung"},
+      "last_spray": {"name": "Zuletzt besprüht"},
+      "next_feeding": {"name": "Nächste Fütterung"},
+      "instar": {"name": "Fresshaut"}
+    },
+    "binary_sensor": {"problem": {"name": "Problem"}, "feeding_due": {"name": "Fütterung fällig"}},
+    "button": {"log_feeding": {"name": "Gefüttert"}, "log_spray": {"name": "Besprüht"}},
+    "switch": {"premoult": {"name": "Häutungsruhe"}}
+  }
+}
