@@ -13,6 +13,7 @@ Das unveränderte Original liegt in `original/`.
 - **Fütterung:** Abstand in Tagen je Spinne. Verweigertes Futter: nächster Versuch am Folgetag.
 - **Häutung:** „Häutungsruhe“ stoppt die Futter-Erinnerung. Nach der Häutung gibt es einige Tage Wartezeit; die Fresshaut zählt mit.
 - **Tagebuch:** auch nachträglich mit Datum, Einträge lassen sich löschen.
+- **Farben:** Männchen schwarz-weiß, Weibchen wie bei ihrer Lokalform üblich (erkannt am Namen: Bahama, Andros, Soroa, Nord Florida, Apalachicola, Bahoruco). In den Einstellungen lässt sich auch eine feste Farbe wählen.
 - **Seite „Spinnen“** im Menü mit Übersicht und einem Reiter je Spinne.
 
 Es schaltet keine Geräte. Handymeldungen gibt es nur, wenn in den Einstellungen der Spinne ein Handy ausgewählt ist.

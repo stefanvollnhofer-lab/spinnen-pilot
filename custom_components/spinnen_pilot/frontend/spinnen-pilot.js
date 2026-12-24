@@ -10,12 +10,19 @@ const KIND = {
 const STATE = { ok: "Alles gut", hungry: "Futter fällig", premoult: "Häutungsruhe", warning: "Warnung" };
 const SEX = { female: "Weibchen", male: "Männchen" };
 const STAGE = { spiderling: "Spiderling", juvenile: "Jungtier", subadult: "Subadult", adult: "Adult" };
-const COLORS = { // Fell, Schatten, Muster, Kieferklauen
+const COLORS = { // Beine, Schatten, Muster, Kieferklauen; bei Lokalformen auch Kopf, Hinterleib, Kappe
   grey: ["#8d8a86", "#5f5c59", "#f4efe6", "#c65ba8"],
   orange: ["#e08a3c", "#a9591f", "#fdf0d8", "#d2558f"],
   brown: ["#8a5a3a", "#5b3822", "#f1dfc4", "#b65a9c"],
   black: ["#34323a", "#17161b", "#ffffff", "#2fc59a"],
+  bahama: ["#c9c4bb", "#7b746c", "#ffffff", "#d0488e", "#efebe3", "#e6e0d6", "#2b2729"],
+  soroa: ["#8d7b70", "#4d3f38", "#f0d3b8", "#b0576f", "#d9822f", "#c56a2c", "#1f1a1a"],
+  northFlorida: ["#7f7e84", "#3f3e45", "#f2f1f4", "#b44bb0", "#a5a4aa", "#2e2d33", "#19181c"],
+  apalachicola: ["#a9a9b4", "#5c5b68", "#ffffff", "#5b7f8a", "#d5d5dd", "#b7b7c2", "#1b1a20"],
+  bahoruco: ["#9b8f84", "#4f443d", "#ef8a4a", "#8a3a4a", "#cdbba6", "#3b2620", "#1f1a1a"],
 };
+// Typische Weibchen je Lokalform, erkannt am Namen. Männchen sind bei allen Formen schwarz-weiß.
+const FORMS = [[/apalachicola/i, "apalachicola"], [/bah?oru[ck]o/i, "bahoruco"], [/soroa/i, "soroa"], [/florida/i, "northFlorida"], [/bahama|andros/i, "bahama"]];
 
 // ------------------------------------------------------------------ Helfer
 const el = (tag, props = {}, ...kids) => {
@@ -59,6 +66,8 @@ const changed = () => window.dispatchEvent(new CustomEvent("spinnen-pilot-change
 function colorsOf(sp) {
   if (COLORS[sp.color]) return COLORS[sp.color];
   if (sp.sex === "male") return COLORS.black;
+  const form = FORMS.find(([pattern]) => pattern.test(sp.name));
+  if (form) return COLORS[form[1]];
   const list = [COLORS.grey, COLORS.orange, COLORS.brown];
   let sum = 0;
   for (const ch of sp.name) sum = (sum + ch.charCodeAt(0)) % 997;
@@ -67,7 +76,7 @@ function colorsOf(sp) {
 
 // ------------------------------------------------------------------ Zeichnung
 // Nur feste Texte und Farben, nie Namen oder Eingaben: darf als HTML eingesetzt werden.
-function spiderSvg([fur, shade, mark, fang]) {
+function spiderSvg([fur, shade, mark, fang, head = fur, belly = fur, cap = ""]) {
   const leg = (d, w = 11) => `<path d="${d}" stroke="${shade}" stroke-width="${w + 4}"/><path d="${d}" stroke="${fur}" stroke-width="${w}"/>`
     + `<path d="${d}" stroke="${mark}" stroke-width="${w - 3}" stroke-dasharray="5 21" opacity=".55"/>`;
   const side = `
@@ -78,11 +87,12 @@ function spiderSvg([fur, shade, mark, fang]) {
   return `
     <g class="legs" fill="none" stroke-linecap="round" stroke-linejoin="round">${side}<g transform="scale(-1 1)">${side}</g></g>
     <g class="belly">
-      <ellipse cx="0" cy="-42" rx="42" ry="38" fill="${fur}" stroke="${shade}" stroke-width="4"/>
+      <ellipse cx="0" cy="-42" rx="42" ry="38" fill="${belly}" stroke="${shade}" stroke-width="4"/>
       <path d="M-24 -62 Q0 -78 24 -62" stroke="${mark}" stroke-width="6" fill="none" stroke-linecap="round"/>
       <path d="M0 -58 l9 12 h-18 z" fill="${mark}"/><circle cx="-20" cy="-42" r="5" fill="${mark}"/><circle cx="20" cy="-42" r="5" fill="${mark}"/>
     </g>
-    <path d="M-46 2 Q-48 -34 0 -36 Q48 -34 46 2 Q44 34 0 36 Q-44 34 -46 2Z" fill="${fur}" stroke="${shade}" stroke-width="4"/>
+    <path d="M-46 2 Q-48 -34 0 -36 Q48 -34 46 2 Q44 34 0 36 Q-44 34 -46 2Z" fill="${head}" stroke="${shade}" stroke-width="4"/>
+    ${cap && `<path d="M-43 -9 Q-41 -33 0 -34 Q41 -33 43 -9 Q22 -15 0 -13 Q-22 -15 -43 -9Z" fill="${cap}"/>`}
     <g stroke="${shade}" stroke-width="3" stroke-linecap="round">
       <path d="M-34 -28 l-7 -9 M-24 -33 l-4 -11 M34 -28 l7 -9 M24 -33 l4 -11 M-9 -36 l-2 -10 M9 -36 l2 -10"/></g>
     <circle cx="-28" cy="-18" r="4" fill="#111"/><circle cx="28" cy="-18" r="4" fill="#111"/>
