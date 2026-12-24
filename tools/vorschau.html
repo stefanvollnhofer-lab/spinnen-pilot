@@ -7,12 +7,13 @@ ha-card{display:block;background:#fff;border-radius:12px}#cards{display:grid;gri
 import "/custom_components/spinnen_pilot/frontend/spinnen-pilot.js";
 const ago = (d) => new Date(Date.now() - d * 864e5).toISOString().replace("Z", "+00:00");
 const day = (d) => { const x = new Date(Date.now() + d * 864e5); return `${x.getFullYear()}-${String(x.getMonth() + 1).padStart(2, "0")}-${String(x.getDate()).padStart(2, "0")}`; };
-const mk = (id, name, o = {}) => ({ entry_id: id, name, species: "Phidippus regius", sex: "unknown", stage: "unknown", color: "auto", foods: ["Fruchtfliegen", "Goldfliegen"], temp: 26.4, hum: 56, state: "ok", warnings: [], premoult: false, paused_until: null, last_fed: ago(2), next_feeding: day(2), last_moult: null, instar: null, last_spray: null, ...o });
+const mk = (id, name, o = {}) => ({ entry_id: id, name, species: "Phidippus regius", sex: "unknown", stage: "unknown", look: "northFlorida", empty: false, foods: ["Fruchtfliegen", "Goldfliegen"], temp: 26.4, hum: 56, state: "ok", warnings: [], premoult: false, paused_until: null, last_fed: ago(2), next_feeding: day(2), last_moult: null, instar: null, last_spray: null, ...o });
 const spiders = [
-  mk("a", "Terrarium 1 Luna", { color: "orange", stage: "adult", sex: "female" }),
-  mk("b", "Terrarium 2 Milo", { color: "grey", state: "hungry", next_feeding: day(-1) }),
+  mk("a", "Terrarium 1 Luna", { look: "soroa", stage: "adult", sex: "female" }),
+  mk("b", "Terrarium 2 Milo", { look: "bahama", state: "hungry", next_feeding: day(-1) }),
   mk("c", "Terrarium 3 Coco", { state: "premoult", premoult: true, next_feeding: null, last_moult: ago(33), instar: 7 }),
-  mk("d", "Terrarium 2.1 <b>Test</b>", { sex: "male", state: "warning", warnings: ["Zu kalt: 19,0 °C"], paused_until: ago(-0.1), last_spray: ago(0) }),
+  mk("d", "Terrarium 2.1 <b>Test</b>", { sex: "male", look: "black", state: "warning", warnings: ["Zu kalt: 19,0 °C"], paused_until: ago(-0.1), last_spray: ago(0) }),
+  mk("e", "Terrarium 2.3", { empty: true, state: "empty", next_feeding: null }),
 ];
 const logs = {};
 const hass = { language: "de", states: { "sun.sun": { state: location.hash === "#nacht" ? "below_horizon" : "above_horizon" } }, callWS: async (m) => {

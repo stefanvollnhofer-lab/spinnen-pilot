@@ -32,6 +32,7 @@ def _schema(hass: HomeAssistant, cfg: dict[str, Any], with_name: bool) -> vol.Sc
         fields[vol.Optional(key, description={"suggested_value": cfg.get(key)})] = s.EntitySelector(
             s.EntitySelectorConfig(domain=["sensor"], device_class=[device_class]))
 
+    add("empty", s.BooleanSelector())
     add("species", s.TextSelector())
     add("sex", _select("sex", ["unknown", "female", "male"]))
     add("stage", _select("stage", ["unknown", "spiderling", "juvenile", "subadult", "adult"]))

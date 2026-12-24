@@ -5,9 +5,9 @@ const REFRESH_MS = 5000;
 const DAY = 86400000;
 const KIND = {
   feeding: ["Gefüttert", "🪰"], refused: ["Futter verweigert", "🚫"], spray: ["Besprüht", "💧"], moult: ["Gehäutet", "✨"],
-  premoult: ["Häutungsruhe", "💤"], cocoon: ["Kokon", "🥚"], cleaning: ["Gereinigt", "🧹"], note: ["Notiz", "📝"],
+  premoult: ["Häutungsruhe", "💤"], cocoon: ["Kokon", "🥚"], cleaning: ["Gereinigt", "🧹"], substrate: ["Substrat geprüft", "🪴"], note: ["Notiz", "📝"],
 };
-const STATE = { ok: "Alles gut", hungry: "Futter fällig", premoult: "Häutungsruhe", warning: "Warnung" };
+const STATE = { ok: "Alles gut", hungry: "Futter fällig", premoult: "Häutungsruhe", warning: "Warnung", empty: "Leer" };
 const SEX = { female: "Weibchen", male: "Männchen" };
 const STAGE = { spiderling: "Spiderling", juvenile: "Jungtier", subadult: "Subadult", adult: "Adult" };
 const COLORS = { // Beine, Schatten, Muster, Kieferklauen; bei Lokalformen auch Kopf, Hinterleib, Kappe
@@ -21,8 +21,6 @@ const COLORS = { // Beine, Schatten, Muster, Kieferklauen; bei Lokalformen auch 
   apalachicola: ["#a9a9b4", "#5c5b68", "#ffffff", "#5b7f8a", "#d5d5dd", "#b7b7c2", "#1b1a20"],
   bahoruco: ["#9b8f84", "#4f443d", "#ef8a4a", "#8a3a4a", "#cdbba6", "#3b2620", "#1f1a1a"],
 };
-// Typische Weibchen je Lokalform, erkannt am Namen. Männchen sind bei allen Formen schwarz-weiß.
-const FORMS = [[/apalachicola/i, "apalachicola"], [/bah?oru[ck]o/i, "bahoruco"], [/soroa/i, "soroa"], [/florida/i, "northFlorida"], [/bahama|andros/i, "bahama"]];
 
 // ------------------------------------------------------------------ Helfer
 const el = (tag, props = {}, ...kids) => {
@@ -63,16 +61,7 @@ function loadSpiders(hass, force = false) {
 }
 const changed = () => window.dispatchEvent(new CustomEvent("spinnen-pilot-changed"));
 
-function colorsOf(sp) {
-  if (COLORS[sp.color]) return COLORS[sp.color];
-  if (sp.sex === "male") return COLORS.black;
-  const form = FORMS.find(([pattern]) => pattern.test(sp.name));
-  if (form) return COLORS[form[1]];
-  const list = [COLORS.grey, COLORS.orange, COLORS.brown];
-  let sum = 0;
-  for (const ch of sp.name) sum = (sum + ch.charCodeAt(0)) % 997;
-  return list[sum % 3];
-}
+const colorsOf = (sp) => COLORS[sp.look] || COLORS.grey; // Auswahl: look() in logic.py
 
 // ------------------------------------------------------------------ Zeichnung
 // Nur feste Texte und Farben, nie Namen oder Eingaben: darf als HTML eingesetzt werden.
@@ -165,13 +154,14 @@ const STYLE = `
   button.on{background:var(--primary-color);color:var(--text-primary-color,#fff)}
   button:disabled{opacity:.5}
   .badge{display:inline-block;border-radius:12px;padding:2px 10px;font-size:13px;font-weight:600;white-space:nowrap;color:#fff;background:#2e7d4f}
-  .badge.hungry{background:#b35c00}.badge.premoult{background:#5e4b9c}.badge.warning{background:#b3261e}
+  .badge.hungry{background:#b35c00}.badge.premoult{background:#5e4b9c}.badge.warning{background:#b3261e}.badge.empty{background:#5f6368}
   svg{display:block;width:100%;height:auto}
   .night,.web,.zzz,.fly,.drops{opacity:0;transition:opacity 1s}
   .is-night .night,.sleep .web,.sleep .zzz,.hungry .fly,.wet .drops{opacity:1}
   .pos{transform:translate(320px,214px);transition:transform 1.4s ease-in-out}
   .sleep .pos{transform:translate(320px,142px) scale(.66)}
   .sleep .shadow{opacity:0}
+  .empty .pos{display:none}
   .bob{animation:bob 3.6s ease-in-out infinite}
   .sleep .bob{animation-duration:6s}
   .eyes{animation:look 9s ease-in-out infinite}
@@ -263,16 +253,18 @@ class SpiderCard extends SpiderBase {
     const look = colorsOf(sp).join();
     if (this._built !== look) this._build(look);
     const $ = this._$;
-    const sleep = sp.premoult || (isNight(this._hass) && sp.state !== "hungry");
-    $.scene.className = ["scene", isNight(this._hass) && "is-night", sleep && "sleep", sp.state === "hungry" && "hungry", sp.paused_until && "wet"].filter(Boolean).join(" ");
+    const sleep = !sp.empty && (sp.premoult || (isNight(this._hass) && sp.state !== "hungry"));
+    $.scene.className = ["scene", isNight(this._hass) && "is-night", sleep && "sleep", sp.state === "hungry" && "hungry", sp.paused_until && "wet", sp.empty && "empty"].filter(Boolean).join(" ");
     $.name.textContent = shortName(sp.name);
-    $.sub.textContent = [sp.species, SEX[sp.sex], STAGE[sp.stage], sp.instar && `FH ${sp.instar}`].filter(Boolean).join(" · ");
+    $.sub.textContent = sp.empty ? "Kein Tier eingezogen" : [sp.species, SEX[sp.sex], STAGE[sp.stage], sp.instar && `FH ${sp.instar}`].filter(Boolean).join(" · ");
     $.badge.className = `badge ${sp.state}`;
     $.badge.textContent = STATE[sp.state];
     $.temp.textContent = `${num(sp.temp)} °C`;
     $.hum.textContent = `${num(sp.hum, 0)} %`;
     $.warn.replaceChildren(...sp.warnings.map((w) => el("div", { textContent: `⚠ ${w}` })));
     $.warn.hidden = !sp.warnings.length;
+    $.facts.hidden = sp.empty;
+    for (const b of $.animal) b.hidden = sp.empty;
     $.pause.hidden = !sp.paused_until;
     if (sp.paused_until) $.pause.textContent = `💧 Frisch besprüht: Feuchte-Warnungen ruhen bis ${clock(toDate(sp.paused_until))}`;
     const facts = [
@@ -303,6 +295,7 @@ class SpiderCard extends SpiderBase {
     $.facts = el("div", { className: "facts" });
     $.premoult = el("button", { textContent: "💤 Häutungsruhe", onclick: (ev) => this._run(ev.currentTarget, () => this._hass.callWS({ type: "spinnen_pilot/premoult", entry_id: this._sp.entry_id, on: !this._sp.premoult })) });
     $.toast = el("div", { className: "toast", hidden: true, role: "status" });
+    $.animal = [...["feeding", "refused", "spray", "moult"].map(quick), $.premoult];
     const style = `${STYLE}
       .top{position:relative}.vals{position:absolute;left:12px;top:12px;display:flex;gap:8px}
       .vals button{background:rgba(20,16,24,.78);color:#fff;font-weight:600}
@@ -310,13 +303,13 @@ class SpiderCard extends SpiderBase {
       .warn{margin-top:10px;color:var(--error-color,#b3261e);font-weight:500}
       .facts{display:grid;grid-template-columns:1fr 1fr;gap:8px 16px;margin:12px 0;font-size:14px}
       .btns{display:flex;flex-wrap:wrap;gap:8px}
-      .toast{margin-top:12px;display:flex;gap:12px;align-items:center}.toast[hidden]{display:none}`;
+      .toast{margin-top:12px;display:flex;gap:12px;align-items:center}.toast[hidden],.facts[hidden],.btns [hidden]{display:none}`;
     this.shadowRoot.replaceChildren(el("style", { textContent: style }), el("ha-card", {},
       el("div", { className: "top" }, $.scene, el("div", { className: "vals" }, $.temp, $.hum)),
       el("div", { className: "pad" },
         el("div", { className: "head" }, el("div", {}, $.name, $.sub), $.badge),
         $.warn, $.facts, $.pause,
-        el("div", { className: "btns", style: "margin-top:12px" }, quick("feeding"), quick("refused"), quick("spray"), quick("moult"), $.premoult,
+        el("div", { className: "btns", style: "margin-top:12px" }, ...$.animal, quick("cleaning"), quick("substrate"),
           el("button", { textContent: "📖 Tagebuch", onclick: () => openDiary(this.shadowRoot, this._hass, this._sp) })),
         $.toast)));
   }
@@ -439,7 +432,7 @@ class SpiderOverviewCard extends SpiderBase {
 
   _show(list) {
     if (!list.length) return this._missing(list);
-    const sig = JSON.stringify(list.map((s) => [s.name, s.color, s.sex]));
+    const sig = JSON.stringify(list.map((s) => [s.name, s.look, s.empty]));
     if (this._built !== sig) this._build(list, sig);
     const due = list.filter((s) => s.next_feeding && dayDiff(toDate(s.next_feeding)) <= 0);
     const warn = list.filter((s) => s.warnings.length);
@@ -455,7 +448,7 @@ class SpiderOverviewCard extends SpiderBase {
       t.badge.className = `badge ${s.state}`;
       t.badge.textContent = STATE[s.state];
       t.vals.textContent = `${num(s.temp)} °C · ${num(s.hum, 0)} %`;
-      t.food.textContent = s.warnings[0] || (s.premoult ? "Häutung: nicht füttern" : s.next_feeding ? (dayDiff(toDate(s.next_feeding)) < 0 ? "Futter überfällig" : `Futter ${relative(s.next_feeding)}`) : "Futter noch nicht eingetragen");
+      t.food.textContent = s.empty ? "Kein Tier eingezogen" : s.warnings[0] || (s.premoult ? "Häutung: nicht füttern" : s.next_feeding ? (dayDiff(toDate(s.next_feeding)) < 0 ? "Futter überfällig" : `Futter ${relative(s.next_feeding)}`) : "Futter noch nicht eingetragen");
     }
   }
 
@@ -465,7 +458,7 @@ class SpiderOverviewCard extends SpiderBase {
     this._head = el("div", { className: "muted", style: "margin-bottom:12px" });
     const grid = el("div", { className: "grid" });
     for (const s of list) {
-      const pic = el("div", { className: "pic" });
+      const pic = el("div", { className: "pic", style: s.empty ? "visibility:hidden" : "" });
       pic.innerHTML = `<svg viewBox="-122 -96 244 170" aria-hidden="true">${spiderSvg(colorsOf(s))}</svg>`;
       const t = { badge: el("span", { className: "badge" }), vals: el("div", { className: "vals" }), food: el("div", { className: "muted small" }) };
       this._tiles.set(s.entry_id, t);

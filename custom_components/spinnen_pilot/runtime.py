@@ -90,7 +90,7 @@ class SpiderRuntime:
 
     @property
     def state(self) -> str:
-        return logic.state_of(self.climate.active, self.premoult, self.next_feeding, dt_util.now().date())
+        return logic.state_of(self.climate.active, self.premoult, self.next_feeding, dt_util.now().date(), opt(self.cfg, "empty"))
 
     def paused_until(self) -> datetime | None:
         until = logic.spray_pause_until(self.entries, self.cfg)
@@ -101,7 +101,7 @@ class SpiderRuntime:
         await self.async_tick()
 
     async def _sensor_changed(self, event: Event) -> None:
-        if event.data["entity_id"] == self.cfg.get("hum_entity") and opt(self.cfg, "spray_detect"):
+        if event.data["entity_id"] == self.cfg.get("hum_entity") and opt(self.cfg, "spray_detect") and not opt(self.cfg, "empty"):
             hum = self.hum
             now = dt_util.now()
             if hum is None:
@@ -116,6 +116,9 @@ class SpiderRuntime:
     async def async_tick(self) -> None:
         now = dt_util.now()
         (temp, temp_age), (hum, hum_age) = self._read("temp_entity"), self._read("hum_entity")
+        if opt(self.cfg, "empty"):  # niemand drin: messen, aber nicht warnen
+            async_dispatcher_send(self.hass, signal(self.entry.entry_id))
+            return
         new = self.climate.update(now, temp, hum, self.paused_until() is not None, temp_age, hum_age)
         for text in new:
             await self._notify(f"🕷 {self.entry.title}", text)
@@ -137,8 +140,9 @@ class SpiderRuntime:
                 _LOGGER.warning("Nachricht über %s ging nicht", service, exc_info=True)
 
     # ------------------------------------------------------------ Tagebuch
-    async def async_log(self, kind: str, text: str = "", ts: datetime | None = None, data: dict | None = None) -> dict:
-        entry = logic.add_entry(self.entries, kind, ts or dt_util.now(), text, data)
+    async def async_log(self, kind: str, text: str = "", ts: datetime | None = None, data: dict | None = None,
+                        entry_id: str | None = None) -> dict:
+        entry = logic.add_entry(self.entries, kind, ts or dt_util.now(), text, data, entry_id)
         await self._save()
         await self.async_tick()
         return entry
@@ -173,6 +177,8 @@ class SpiderRuntime:
             "temp_entity": c.get("temp_entity"),
             "hum_entity": c.get("hum_entity"),
             "state": self.state,
+            "empty": bool(opt(c, "empty")),
+            "look": logic.look(self.entry.title, c),
             "warnings": list(self.climate.active.values()),
             "premoult": self.premoult,
             "paused_until": iso(self.paused_until()),
@@ -181,4 +187,7 @@ class SpiderRuntime:
             "last_moult": iso(logic.last_ts(e, "moult")),
             "instar": logic.instar(e),
             "last_spray": iso(logic.last_ts(e, "spray")),
+            "last_cleaning": iso(logic.last_ts(e, "cleaning")),
+            "last_substrate": iso(logic.last_ts(e, "substrate")),
+            "last_cocoon": iso(logic.last_ts(e, "cocoon")),
         }

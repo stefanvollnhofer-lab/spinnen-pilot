@@ -21,6 +21,7 @@ from homeassistant.util import dt as dt_util
 from . import logic
 from .dashboard import register_dashboard
 from .logic import DOMAIN, KINDS
+from .panel_api import DisplayView
 from .runtime import SpiderRuntime
 
 _LOGGER = logging.getLogger(__name__)
@@ -121,6 +122,7 @@ async def async_setup(hass: HomeAssistant, config: ConfigType) -> bool:
     )
     for command in (ws_list, ws_log, ws_log_add, ws_log_delete, ws_premoult):
         websocket_api.async_register_command(hass, command)
+    hass.http.register_view(DisplayView())
     version = await hass.async_add_executor_job(_version)
     add_extra_js_url(hass, f"/{DOMAIN}/{CARD_FILE}?v={version}")
     try:

@@ -1,6 +1,6 @@
 # Spinnen-Pilot
 
-> **Version 1.0:** läuft in Home Assistant 2026.12.3 mit neun Terrarien.
+> **Version 1.1:** läuft in Home Assistant 2026.12.3 mit neun Terrarien.
 
 Home-Assistant-Integration für Springspinnen: Klima, Fütterung, Häutung und Tagebuch je Terrarium.
 
@@ -14,6 +14,9 @@ Das unveränderte Original liegt in `original/`.
 - **Häutung:** „Häutungsruhe“ stoppt die Futter-Erinnerung. Nach der Häutung gibt es einige Tage Wartezeit; die Fresshaut zählt mit.
 - **Tagebuch:** auch nachträglich mit Datum, Einträge lassen sich löschen.
 - **Farben:** Männchen schwarz-weiß, Weibchen wie bei ihrer Lokalform üblich (erkannt am Namen: Bahama, Andros, Soroa, Nord Florida, Apalachicola, Bahoruco). In den Einstellungen lässt sich auch eine feste Farbe wählen.
+- **Pflege:** Reinigung, Substratkontrolle und Kokon im Tagebuch.
+- **Leer:** Ein Terrarium ohne Tier misst weiter, warnt und erinnert aber nicht.
+- **Eigenes Display:** `GET`/`POST /api/spinnen_pilot/display` (mit HA-Token) liefert den Stand je Terrarium und nimmt Einträge an.
 - **Seite „Spinnen“** im Menü mit Übersicht und einem Reiter je Spinne.
 
 Es schaltet keine Geräte. Handymeldungen gibt es nur, wenn in den Einstellungen der Spinne ein Handy ausgewählt ist.

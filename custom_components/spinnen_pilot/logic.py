@@ -5,6 +5,7 @@ Tagebuch und Warnbuch gehen auf Aquaterra Pilot von Teschler193 zurück (MIT, si
 """
 from __future__ import annotations
 
+import re
 import uuid
 from collections import deque
 from datetime import date, datetime, timedelta
@@ -20,10 +21,12 @@ KINDS = {
     "premoult": "Häutungsruhe",
     "cocoon": "Kokon",
     "cleaning": "Gereinigt",
+    "substrate": "Substrat geprüft",
     "note": "Notiz",
 }
 
 DEFAULTS: dict[str, Any] = {
+    "empty": False,
     "species": "Phidippus regius",
     "sex": "unknown",
     "stage": "unknown",
@@ -50,12 +53,25 @@ SPRAY_WINDOW = timedelta(minutes=5)
 SPRAY_MAX_GAP = timedelta(minutes=30)  # selten meldende Sensoren: Sprung zum letzten Wert zählt so lange
 SPRAY_AGAIN = timedelta(minutes=60)  # in dieser Zeit kein zweiter automatischer Eintrag
 MAX_SPRAY = 400
+# Typische Weibchen je Lokalform, erkannt am Namen. Männchen sind bei allen Formen schwarz-weiß.
+FORMS = (("apalachicola", "apalachicola"), ("bah?oru[ck]o", "bahoruco"), ("soroa", "soroa"),
+         ("florida", "northFlorida"), ("bahama|andros", "bahama"))
 MAX_OTHER = 3000
 
 
 def opt(cfg: dict[str, Any], key: str) -> Any:
     value = cfg.get(key)
     return DEFAULTS.get(key) if value is None else value
+
+
+def look(name: str, cfg: dict[str, Any]) -> str:
+    """Farbe im Bild: fest eingestellt, sonst nach Geschlecht und Lokalform."""
+    if opt(cfg, "color") != "auto":
+        return opt(cfg, "color")
+    if opt(cfg, "sex") == "male":
+        return "black"
+    form = next((f for pattern, f in FORMS if re.search(pattern, name, re.IGNORECASE)), None)
+    return form or ("grey", "orange", "brown")[sum(map(ord, name)) % 3]
 
 
 # ---------------------------------------------------------------- Tagebuch
@@ -67,11 +83,12 @@ def parse_ts(value: Any) -> datetime | None:
     return ts if ts.tzinfo else None
 
 
-def add_entry(entries: list[dict], kind: str, ts: datetime, text: str = "", data: dict | None = None) -> dict:
+def add_entry(entries: list[dict], kind: str, ts: datetime, text: str = "", data: dict | None = None,
+              entry_id: str | None = None) -> dict:
     """Eintrag einsortieren (auch nachgetragene) und alte Sprüheinträge begrenzen."""
     if kind not in KINDS:
         raise ValueError(kind)
-    entry: dict[str, Any] = {"id": uuid.uuid4().hex[:12], "ts": ts.isoformat(), "kind": kind, "text": text}
+    entry: dict[str, Any] = {"id": entry_id or uuid.uuid4().hex[:12], "ts": ts.isoformat(), "kind": kind, "text": text}
     if data:
         entry["data"] = data
     entries.append(entry)
@@ -117,7 +134,7 @@ def instar(entries: list[dict]) -> int | None:
 def next_feeding(entries: list[dict], cfg: dict[str, Any]) -> date | None:
     """Tag der nächsten Fütterung. None: noch nie eingetragen oder Häutungsruhe."""
     fed = last_ts(entries, "feeding")
-    if fed is None or in_premoult(entries):
+    if fed is None or in_premoult(entries) or opt(cfg, "empty"):
         return None
     due = fed.date() + timedelta(days=int(opt(cfg, "feed_days")))
     refused = last_ts(entries, "refused")
@@ -208,7 +225,9 @@ class Climate:
         return new
 
 
-def state_of(warnings: dict[str, str], premoult: bool, due: date | None, today: date) -> str:
+def state_of(warnings: dict[str, str], premoult: bool, due: date | None, today: date, empty: bool = False) -> str:
+    if empty:
+        return "empty"
     if warnings:
         return "warning"
     if premoult:

@@ -6,6 +6,7 @@
         "title": "Neue Spinne",
         "data": {
           "name": "Name",
+          "empty": "Terrarium ist leer",
           "species": "Art",
           "sex": "Geschlecht",
           "stage": "Alter",
@@ -34,6 +35,7 @@
       "init": {
         "title": "Spinne bearbeiten",
         "data": {
+          "empty": "Terrarium ist leer",
           "species": "Art",
           "sex": "Geschlecht",
           "stage": "Alter",
@@ -64,7 +66,7 @@
   },
   "entity": {
     "sensor": {
-      "state": {"name": "Zustand", "state": {"ok": "Alles gut", "hungry": "Futter fällig", "premoult": "Häutungsruhe", "warning": "Warnung"}},
+      "state": {"name": "Zustand", "state": {"ok": "Alles gut", "hungry": "Futter fällig", "premoult": "Häutungsruhe", "warning": "Warnung", "empty": "Leer"}},
       "last_fed": {"name": "Letzte Fütterung"},
       "last_moult": {"name": "Letzte Häutung"},
       "last_spray": {"name": "Zuletzt besprüht"},

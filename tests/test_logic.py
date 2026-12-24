@@ -103,6 +103,19 @@ class Warn(unittest.TestCase):
         c.update(T0 + 15 * M, None, 55, False, hum_age=400)
         self.assertEqual(set(c.active), {"temp_sensor", "hum_sensor"})
 
+    def test_empty(self):
+        e = []
+        L.add_entry(e, "feeding", T0 - 9 * D)
+        self.assertIsNone(L.next_feeding(e, {"empty": True}))
+        self.assertEqual(L.state_of({}, False, None, T0.date(), True), "empty")
+
+    def test_look(self):
+        names = {"2.2 N. Florida": "northFlorida", "3.2 Apalachicola": "apalachicola", "1.2 Andros": "bahama",
+                 "2.3 Bahoruco": "bahoruco", "1.3 Soroa": "soroa"}
+        self.assertEqual({n: L.look(n, {}) for n in names}, names)
+        self.assertEqual(L.look("1.2 Andros", {"sex": "male"}), "black")
+        self.assertEqual(L.look("1.2 Andros", {"sex": "male", "color": "grey"}), "grey")
+
     def test_state(self):
         t = T0.date()
         self.assertEqual(L.state_of({}, False, None, t), "ok")

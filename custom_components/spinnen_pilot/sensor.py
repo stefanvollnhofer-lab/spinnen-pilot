@@ -21,7 +21,7 @@ async def async_setup_entry(hass, entry, async_add_entities) -> None:
 
 class StateSensor(SpiderEntity, SensorEntity):
     _attr_device_class = SensorDeviceClass.ENUM
-    _attr_options = ["ok", "hungry", "premoult", "warning"]
+    _attr_options = ["ok", "hungry", "premoult", "warning", "empty"]
     _attr_icon = "mdi:spider"
 
     @property
