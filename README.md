@@ -1,6 +1,6 @@
 # Spinnen-Pilot
 
-> **Testversion 0.9:** Regeln und Karten sind am PC getestet, der Probelauf in Home Assistant steht noch aus.
+> **Version 1.0:** läuft in Home Assistant 2026.12.3 mit neun Terrarien.
 
 Home-Assistant-Integration für Springspinnen: Klima, Fütterung, Häutung und Tagebuch je Terrarium.
 
