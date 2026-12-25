@@ -8,11 +8,12 @@ from __future__ import annotations
 import re
 import uuid
 from collections import deque
-from datetime import date, datetime, timedelta
+from datetime import date, datetime, time, timedelta
 from typing import Any
 
 DOMAIN = "spinnen_pilot"
 HOLIDAY = f"{DOMAIN}_holiday"  # Ablage in hass.data
+CARE = f"{DOMAIN}_care"
 
 KINDS = {
     "feeding": "Gefüttert",
@@ -28,6 +29,8 @@ KINDS = {
     "breed_end": "Zucht beendet",
     "cleaning": "Gereinigt",
     "substrate": "Substrat geprüft",
+    "check": "Kontrolliert",
+    "photo": "Foto",
     "note": "Notiz",
 }
 
@@ -39,6 +42,11 @@ DEFAULTS: dict[str, Any] = {
     "color": "auto",
     "temp_low": 20,
     "temp_high": 30,
+    "temp_night": 18,
+    "goal_low": 24,
+    "goal_high": 29,
+    "day_from": "08:00:00",
+    "day_to": "20:00:00",
     "hum_low": 45,
     "hum_high": 75,
     "spray_detect": True,
@@ -57,10 +65,14 @@ HUM_HIGH_MIN = 60  # zu feucht erst nach einer Stunde
 SENSOR_MIN = 15  # Sensor nicht erreichbar
 DRY_ASK_MIN = 60  # so lange zu trocken, dann fragt die App „Besprüht?“
 STALE_MIN = 360  # Sensor meldet sich nicht mehr
+FROZEN_MIN = 120  # beide Werte ändern sich so lange gar nicht: es kommt nichts Neues mehr an
+FROZEN_SINGLE_MIN = 360  # dasselbe mit nur einem Sensor
+WARM_UP = timedelta(hours=2)  # so lange darf es nach dem Einschalten der Lampen dauern
 SPRAY_WINDOW = timedelta(minutes=5)
 SPRAY_MAX_GAP = timedelta(minutes=30)  # selten meldende Sensoren: Sprung zum letzten Wert zählt so lange
 SPRAY_AGAIN = timedelta(minutes=60)  # in dieser Zeit kein zweiter automatischer Eintrag
 MAX_SPRAY = 400
+MAX_CHECK = 120
 # Typische Weibchen je Lokalform, erkannt am Namen. Männchen sind bei allen Formen schwarz-weiß.
 FORMS = (("apalachicola", "apalachicola"), ("bah?oru[ck]o", "bahoruco"), ("soroa", "soroa"),
          ("florida", "northFlorida"), ("bahama|andros", "bahama"))
@@ -106,7 +118,8 @@ def add_entry(entries: list[dict], kind: str, ts: datetime, text: str = "", data
     entries.append(entry)
     entries.sort(key=lambda e: parse_ts(e["ts"]).timestamp())
     spray = [e for e in entries if e["kind"] == "spray"][:-MAX_SPRAY]
-    other = [e for e in entries if e["kind"] not in ("spray", "moult")][:-MAX_OTHER]  # Häutungen bleiben immer
+    spray += [e for e in entries if e["kind"] == "check"][:-MAX_CHECK]
+    other = [e for e in entries if e["kind"] not in ("spray", "moult", "check", "photo")][:-MAX_OTHER]  # Häutungen und Fotos bleiben immer
     drop = {e["id"] for e in spray + other}
     if drop:
         entries[:] = [e for e in entries if e["id"] not in drop]
@@ -174,15 +187,33 @@ def next_feeding(entries: list[dict], cfg: dict[str, Any]) -> date | None:
     """Tag der nächsten Fütterung. None: noch nie eingetragen oder Häutungsruhe."""
     fed = last_ts(entries, "feeding")
     missed = last_ts(entries, "refused", "skipped")  # „Gefüttert? Nein“: am nächsten Tag wieder fragen
-    if (fed is None and missed is None) or in_premoult(entries) or opt(cfg, "empty"):
+    thin = thin_since(entries)
+    if (fed is None and missed is None and thin is None) or in_premoult(entries) or opt(cfg, "empty"):
         return None
-    due = fed.date() + timedelta(days=feed_days(entries, cfg)) if fed else missed.date()
+    due = fed.date() + timedelta(days=feed_days(entries, cfg)) if fed else missed.date() if missed else thin
+    if thin:
+        due = min(due, thin)
     if missed and (fed is None or missed > fed):
         due = max(due, missed.date() + timedelta(days=1))
     moult = last_ts(entries, "moult")
     if moult:
         due = max(due, moult.date() + timedelta(days=int(opt(cfg, "moult_wait_days"))))
     return due
+
+
+def thin_since(entries: list[dict]) -> date | None:
+    """Tag der letzten Kontrolle, wenn der Hinterleib dünn war und seither nicht gefüttert wurde."""
+    check, fed = last(entries, "check"), last_ts(entries, "feeding")
+    if check is None or (check.get("data") or {}).get("belly") != "thin":
+        return None
+    ts = parse_ts(check["ts"])
+    return ts.date() if fed is None or ts > fed else None
+
+
+def check_text(belly: str, water: bool, leftovers: bool) -> str:
+    """Rundgang als Text fürs Tagebuch."""
+    parts = [water and "Wasser gegeben", leftovers and "Futterreste entfernt", {"thin": "Hinterleib dünn", "full": "Hinterleib prall"}.get(belly)]
+    return ", ".join(p for p in parts if p) or "alles in Ordnung"
 
 
 def premoult_hint(entries: list[dict], cfg: dict[str, Any]) -> bool:
@@ -403,6 +434,52 @@ def _next_trip(plan: dict | None, found: list[dict], skip: list[dict], now: str,
     return {**trip, "from": max(trip["from"], now), "spray": spray, "note": "", "auto": True}
 
 
+# ---------------------------------------------------------------- Pflege und Statistik
+def care_state(task: dict, spiders: list[tuple[str, list[dict], dict]], today: date) -> dict[str, Any]:
+    """Was ist fällig? Feste Aufgaben zählen je Terrarium ab dem letzten Tagebucheintrag.
+
+    Leere Terrarien, Häutungsruhe und ein bewachter Kokon haben Pause: dort wird jetzt nicht gestört.
+    """
+    out = {k: task.get(k) for k in ("id", "kind", "name", "days")}
+    if not task["days"]:
+        return {**out, "due": [], "is_due": False, "next": None}
+    since, gap = date.fromisoformat(task["since"]), timedelta(days=task["days"])
+    if not task.get("kind"):
+        return {**out, "due": [], "is_due": since + gap <= today, "next": (since + gap).isoformat()}
+    dates = {}
+    for key, entries, cfg in spiders:
+        if opt(cfg, "empty") or in_premoult(entries) or (last(entries, *BREED) or {}).get("kind") == "cocoon":
+            continue
+        ts = last_ts(entries, task["kind"])
+        dates[key] = (max(ts.date(), since) if ts else since) + gap
+    due = [k for k, d in dates.items() if d <= today]
+    return {**out, "due": due, "is_due": bool(due), "next": min(dates.values()).isoformat() if dates else None}
+
+
+FOOD_STATS_DAYS = 90
+
+
+def food_stats(entries: list[dict], today: date) -> dict[str, Any]:
+    """Angenommen oder verweigert in den letzten 90 Tagen, dazu der mittlere Abstand zwischen den Futtertagen."""
+    foods: dict[str, list] = {}
+    fed_days = set()
+    count = {"feeding": 0, "refused": 0}
+    for e in entries:
+        day = parse_ts(e["ts"]).date()
+        if e["kind"] not in count or today - day > timedelta(days=FOOD_STATS_DAYS):
+            continue
+        count[e["kind"]] += 1
+        if e["kind"] == "feeding":
+            fed_days.add(day)
+        name = e["text"].split(",")[0].strip()
+        if name:
+            row = foods.setdefault(name.casefold(), [name, 0, 0])
+            row[1 if e["kind"] == "feeding" else 2] += 1
+    gap = round((max(fed_days) - min(fed_days)).days / (len(fed_days) - 1), 1) if len(fed_days) >= 3 else None
+    return {"fed": count["feeding"], "refused": count["refused"], "gap": gap,
+            "foods": [{"food": n, "fed": f, "refused": r} for n, f, r in sorted(foods.values(), key=lambda x: (-x[1] - x[2], x[0]))]}
+
+
 # ---------------------------------------------------------------- Futtervorrat
 STOCK_LOW_DAYS = 5
 STOCK_MAX_DAYS = 120
@@ -475,6 +552,64 @@ def spray_pause_until(entries: list[dict], cfg: dict[str, Any]) -> datetime | No
     return ts + timedelta(hours=float(opt(cfg, "spray_pause_h"))) if ts else None
 
 
+# ---------------------------------------------------------------- Tag und Nacht
+def _clock(cfg: dict[str, Any], key: str) -> time:
+    try:
+        return time.fromisoformat(str(opt(cfg, key)))
+    except ValueError:
+        return time.fromisoformat(DEFAULTS[key])
+
+
+def is_day(cfg: dict[str, Any], now: datetime) -> bool:
+    first, end, t = _clock(cfg, "day_from"), _clock(cfg, "day_to"), now.time()
+    return first <= t < end if first <= end else t >= first or t < end
+
+
+def is_warm_day(cfg: dict[str, Any], now: datetime) -> bool:
+    """Tag, und die Lampen hatten schon Zeit zum Aufheizen."""
+    return is_day(cfg, now) and is_day(cfg, now - WARM_UP)
+
+
+def temp_low_now(cfg: dict[str, Any], now: datetime) -> float:
+    low = float(opt(cfg, "temp_low"))
+    return low if is_warm_day(cfg, now) else min(low, float(opt(cfg, "temp_night")))
+
+
+def goal(cfg: dict[str, Any], temp: float | None, now: datetime) -> str:
+    """Hinweis neben dem Zielbereich, keine Warnung: cool, warm oder leer."""
+    if temp is None or not is_warm_day(cfg, now):
+        return ""
+    return "cool" if temp < float(opt(cfg, "goal_low")) else "warm" if temp > float(opt(cfg, "goal_high")) else ""
+
+
+def phase(cfg: dict[str, Any], now: datetime) -> str:
+    """„2026-12-25 day“; eine Nacht gehört zu dem Tag, an dem sie begonnen hat."""
+    if is_day(cfg, now):
+        start, kind = _clock(cfg, "day_from"), "day"
+    else:
+        start, kind = _clock(cfg, "day_to"), "night"
+    day = now.date() if now.time() >= start else now.date() - timedelta(days=1)
+    return f"{day.isoformat()} {kind}"
+
+
+def add_range(ranges: dict[str, list[float]], key: str, temp: float) -> bool:
+    """Tiefst- und Höchstwert je Tag und Nacht. True, wenn sich etwas geändert hat."""
+    old = ranges.get(key)
+    new = [min(old[0], temp), max(old[1], temp)] if old else [temp, temp]
+    ranges[key] = new
+    for k in sorted(ranges)[:-4]:
+        del ranges[k]
+    return new != old
+
+
+def frozen_since(changes: list[datetime], now: datetime) -> datetime | None:
+    """changes: letzte Änderung je Sensor. Steht alles still, kommt nichts Neues mehr an."""
+    if not changes:
+        return None
+    since = max(changes)
+    return since if now - since >= timedelta(minutes=FROZEN_MIN if len(changes) > 1 else FROZEN_SINGLE_MIN) else None
+
+
 # ---------------------------------------------------------------- Warnungen
 class Climate:
     """Aktive Warnungen als {Schlüssel: Text}. Nach dem Besprühen ruhen nur die Feuchte-Warnungen."""
@@ -495,10 +630,17 @@ class Climate:
         return "dry" in self.active and now - self._since.get("dry", now) >= timedelta(minutes=DRY_ASK_MIN)
 
     def update(self, now: datetime, temp: float | None, hum: float | None, paused: bool,
-               temp_age: float | None = None, hum_age: float | None = None) -> list[str]:
-        """Neu berechnen; gibt die Texte der neu dazugekommenen Warnungen zurück."""
+               temp_age: float | None = None, hum_age: float | None = None, low: float | None = None,
+               frozen: datetime | None = None) -> list[str]:
+        """Neu berechnen; gibt die Texte der neu dazugekommenen Warnungen zurück.
+
+        low: gerade gültige untere Temperaturgrenze. frozen: seit wann beide Werte stillstehen; alte Werte lösen nichts aus.
+        """
         c = self.cfg
         out: dict[str, str] = {}
+        if frozen:
+            temp = hum = None
+            out["frozen"] = f"Seit {frozen:%H:%M} Uhr keine neuen Messwerte"
 
         def limit(key: str, value: float | None, bound: float, above: bool, minutes: float, text: str,
                   back: float, quiet: bool = False) -> None:
@@ -511,7 +653,7 @@ class Climate:
         def de(value: float | None) -> str:
             return "–" if value is None else f"{value:.1f}".replace(".", ",")
 
-        limit("cold", temp, float(opt(c, "temp_low")), False, ALARM_MIN, f"Zu kalt: {de(temp)} °C", 0.3)
+        limit("cold", temp, float(opt(c, "temp_low")) if low is None else low, False, ALARM_MIN, f"Zu kalt: {de(temp)} °C", 0.3)
         limit("hot", temp, float(opt(c, "temp_high")), True, ALARM_MIN, f"Zu heiß: {de(temp)} °C", 0.3)
         limit("dry", hum, float(opt(c, "hum_low")), False, ALARM_MIN, f"Zu trocken: {de(hum)} %", 1, paused)
         limit("wet", hum, float(opt(c, "hum_high")), True, HUM_HIGH_MIN, f"Zu feucht: {de(hum)} %", 1, paused)
@@ -519,6 +661,8 @@ class Climate:
             ("temp_sensor", "Temperatursensor", c.get("temp_entity"), temp, temp_age),
             ("hum_sensor", "Feuchtesensor", c.get("hum_entity"), hum, hum_age),
         ):
+            if frozen:
+                continue
             if self._held(key, bool(configured) and value is None, now, SENSOR_MIN):
                 out[key] = f"{name} liefert keine Werte"
             elif configured and age is not None and age >= STALE_MIN:

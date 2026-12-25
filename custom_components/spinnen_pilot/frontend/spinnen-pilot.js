@@ -6,7 +6,7 @@ const DAY = 86400000;
 const KIND = {
   feeding: ["Gefüttert", "🪰"], refused: ["Futter verweigert", "🚫"], skipped: ["Nicht gefüttert", "⏭️"], spray: ["Besprüht", "💧"], moult: ["Gehäutet", "✨"],
   premoult: ["Häutungsruhe", "💤"], mating: ["Verpaart", "❤️"], cocoon: ["Kokon", "🥚"], hatch: ["Geschlüpft", "🐣"], split: ["Vereinzelt", "🫙"], breed_end: ["Zucht beendet", "🏁"],
-  cleaning: ["Gereinigt", "🧹"], substrate: ["Substrat geprüft", "🪴"], note: ["Notiz", "📝"],
+  cleaning: ["Gereinigt", "🧹"], substrate: ["Substrat geprüft", "🪴"], check: ["Kontrolliert", "✅"], photo: ["Foto", "📷"], note: ["Notiz", "📝"],
 };
 const STATE = { ok: "Alles gut", hungry: "Futter fällig", premoult: "Häutungsruhe", warning: "Warnung", empty: "Leer" };
 const SEX = { female: "Weibchen", male: "Männchen" };
@@ -52,6 +52,19 @@ const isNight = (hass) => {
   const sun = hass?.states?.["sun.sun"]?.state;
   const h = new Date().getHours();
   return sun ? sun === "below_horizon" : h >= 21 || h < 6;
+};
+const BELLY = { thin: "Hinterleib dünn", full: "Hinterleib prall, Futter kann warten" };
+const checkedToday = (s) => Boolean(s.check) && dayDiff(toDate(s.check.ts)) === 0;
+// Tiefst- und Höchstwert: der laufende und der letzte Abschnitt
+const rangeFacts = (sp) => {
+  if (!sp.temp_entity || !sp.phase) return [];
+  const [date, now] = sp.phase.split(" ");
+  const before = new Date(toDate(date)); before.setDate(before.getDate() - 1);
+  const keys = now === "day" ? [["Heute", date, "day"], ["Letzte Nacht", before.toLocaleDateString("sv"), "night"]] : [["Diese Nacht", date, "night"], ["Tag davor", date, "day"]];
+  return keys.map(([label, d, kind]) => {
+    const r = sp.ranges.find((x) => x.date === d && x.kind === kind);
+    return [label, r ? `${num(r.low)} bis ${num(r.high)} °C` : "keine Messwerte"];
+  });
 };
 const errorText = (e) => e?.message || "Keine Verbindung";
 
@@ -264,8 +277,8 @@ class SpiderCard extends SpiderBase {
     $.sub.textContent = sp.empty ? "Kein Tier eingezogen" : [sp.species, SEX[sp.sex], STAGE[sp.stage], sp.instar && `FH ${sp.instar}`].filter(Boolean).join(" · ");
     $.badge.className = `badge ${sp.state}`;
     $.badge.textContent = STATE[sp.state];
-    $.temp.textContent = `${num(sp.temp)} °C`;
-    $.hum.textContent = `${num(sp.hum, 0)} %`;
+    $.temp.textContent = `${sp.frozen ? "zuletzt " : ""}${num(sp.temp)} °C`;
+    $.hum.textContent = `${sp.frozen ? "zuletzt " : ""}${num(sp.hum, 0)} %`;
     $.warn.replaceChildren(...sp.warnings.map((w) => el("div", { textContent: `⚠ ${w}` })));
     $.warn.hidden = !sp.warnings.length;
     $.facts.hidden = sp.empty;
@@ -279,6 +292,9 @@ class SpiderCard extends SpiderBase {
       ["Gehäutet", sp.last_moult ? relative(sp.last_moult) : "noch nicht eingetragen"],
       ["Besprüht", sp.last_spray ? relative(sp.last_spray) : "noch nicht eingetragen"],
     ];
+    if (sp.check) facts.push(["Kontrolliert", [relative(sp.check.ts), BELLY[sp.check.belly]].filter(Boolean).join(" · ")]);
+    if (sp.goal_low && sp.temp_entity) facts.push(["Ziel tagsüber", `${num(sp.goal_low, 0)}–${num(sp.goal_high, 0)} °C${{ cool: " · gerade etwas kühl", warm: " · gerade etwas warm" }[sp.goal] || ""}`]);
+    facts.push(...rangeFacts(sp));
     if (sp.moult_gaps?.length) facts.push(["Zwischen den Häutungen", `${sp.moult_gaps.join(", ")} Tage`]);
     if (sp.breeding) facts.push(["Zucht", `${STEP[sp.breeding.step]} ${relative(sp.breeding.since)}`]);
     $.hint.hidden = !sp.premoult_hint;
@@ -306,7 +322,7 @@ class SpiderCard extends SpiderBase {
     $.facts = el("div", { className: "facts" });
     $.premoult = el("button", { textContent: "💤 Häutungsruhe", onclick: (ev) => this._run(ev.currentTarget, () => this._hass.callWS({ type: "spinnen_pilot/premoult", entry_id: this._sp.entry_id, on: !this._sp.premoult })) });
     $.toast = el("div", { className: "toast", hidden: true, role: "status" });
-    $.animal = [el("button", { textContent: "🪰 Gefüttert?", onclick: () => openFeeding(this.shadowRoot, this._hass, { spider: this._sp.entry_id }) }), ...["spray", "moult"].map(quick), $.premoult];
+    $.animal = [el("button", { textContent: "🪰 Gefüttert?", onclick: () => openCard(this.shadowRoot, this._hass, "feeding", { spider: this._sp.entry_id }) }), ...["spray", "moult"].map(quick), $.premoult];
     const style = `${STYLE}
       .top{position:relative}.vals{position:absolute;left:12px;top:12px;display:flex;gap:8px}
       .vals button{background:rgba(20,16,24,.78);color:#fff;font-weight:600}
@@ -364,7 +380,7 @@ async function openDiary(root, hass, sp) {
   const error = el("div", { className: "err", role: "alert" });
   const now = new Date();
   const local = new Date(now - now.getTimezoneOffset() * 60000).toISOString().slice(0, 16);
-  const kind = el("select", {}, ...Object.entries(KIND).filter(([k]) => k !== "premoult").map(([k, [label, icon]]) => el("option", { value: k, textContent: `${icon} ${label}` })));
+  const kind = el("select", {}, ...Object.entries(KIND).filter(([k]) => !["premoult", "check", "photo"].includes(k)).map(([k, [label, icon]]) => el("option", { value: k, textContent: `${icon} ${label}` })));
   const when = el("input", { type: "datetime-local", value: local, max: local });
   const food = el("select", {}, el("option", { value: "", textContent: "–" }), ...sp.foods.map((f) => el("option", { value: f, textContent: f })));
   const skin = el("input", { type: "number", min: 1, max: 20, placeholder: sp.instar ? String(sp.instar + 1) : "z. B. 6" });
@@ -372,7 +388,7 @@ async function openDiary(root, hass, sp) {
   const field = (label, input) => el("label", {}, el("span", { className: "muted", textContent: label }), input);
   const foodField = field("Futtertier", food);
   const skinField = field("Fresshaut (FH)", skin);
-  const fit = () => { foodField.hidden = kind.value !== "feeding"; skinField.hidden = kind.value !== "moult"; };
+  const fit = () => { foodField.hidden = !["feeding", "refused"].includes(kind.value); skinField.hidden = kind.value !== "moult"; };
   kind.onchange = fit;
   fit();
 
@@ -459,12 +475,19 @@ class SpiderOverviewCard extends SpiderBase {
       due.length ? `Füttern: ${due.map((s) => shortName(s.name)).join(", ")}` : "Kein Futter fällig",
       moult.length ? `In Häutung: ${moult.map((s) => shortName(s.name)).join(", ")}` : null,
     ].filter(Boolean).join(" · ");
+    this._hass.callWS({ type: "spinnen_pilot/care" }).then((tasks) => {
+      const due = tasks.filter((t) => t.is_due);
+      this._care.hidden = !due.length;
+      this._care.textContent = `🧰 Pflege fällig: ${due.map((t) => t.name + (t.due.length > 1 ? ` (${t.due.length})` : "")).join(", ")}`;
+    }, () => {});
+    const open = list.filter((s) => !s.empty && !checkedToday(s));
+    this._round.textContent = `✅ Rundgang · heute ${open.length ? "offen" : "erledigt"}`;
     for (const s of list) {
       const t = this._tiles.get(s.entry_id);
       if (!t) { this._built = null; continue; }
       t.badge.className = `badge ${s.state}`;
       t.badge.textContent = STATE[s.state];
-      t.vals.textContent = `${num(s.temp)} °C · ${num(s.hum, 0)} %`;
+      t.vals.textContent = `${s.frozen ? "zuletzt " : ""}${num(s.temp)} °C · ${num(s.hum, 0)} %`;
       t.food.textContent = s.empty ? "Kein Tier eingezogen" : s.warnings[0] || (s.premoult ? "Häutung: nicht füttern" : s.premoult_hint ? "2× verweigert: Häutung möglich" : s.next_feeding ? (dayDiff(toDate(s.next_feeding)) < 0 ? "Futter überfällig" : `Futter ${relative(s.next_feeding)}`) : "Futter noch nicht eingetragen");
       if (s.breeding) t.food.textContent += ` · 🥚 ${s.breeding.todo || STEP[s.breeding.step]}`;
     }
@@ -476,6 +499,8 @@ class SpiderOverviewCard extends SpiderBase {
     this._head = el("div", { className: "muted", style: "margin-bottom:12px" });
     this._stock = el("div", { className: "low", hidden: true });
     this._away = el("button", { hidden: true, style: "display:block;width:100%;text-align:left;margin-bottom:12px", onclick: () => go("urlaub") });
+    this._care = el("button", { hidden: true, style: "text-align:left", onclick: () => openCard(this.shadowRoot, this._hass, "care", {}) });
+    this._round = el("button", { onclick: () => openCard(this.shadowRoot, this._hass, "round", {}) });
     const grid = el("div", { className: "grid" });
     for (const s of list) {
       const pic = el("div", { className: "pic", style: s.empty ? "visibility:hidden" : "" });
@@ -490,7 +515,7 @@ class SpiderOverviewCard extends SpiderBase {
       .tile{display:grid;grid-template-columns:104px 1fr;gap:12px;align-items:center;text-align:left;border-radius:14px;padding:12px}
       .name{font-weight:600;font-size:16px}.vals{font-size:15px;margin:2px 0}.small{font-size:13px;margin-bottom:6px}.info{min-width:0;overflow-wrap:anywhere}.low{margin-bottom:12px;font-weight:600;color:var(--error-color,#b3261e)}[hidden]{display:none!important}` }),
     el("ha-card", {}, el("div", { className: "pad" }, el("h3", { textContent: "Meine Spinnen" }), this._head, this._away, this._stock,
-      el("button", { textContent: "🪰 Gefüttert?", style: "margin-bottom:12px", onclick: () => openFeeding(this.shadowRoot, this._hass, {}) }), grid)));
+      el("div", { style: "display:flex;flex-wrap:wrap;gap:8px;margin-bottom:12px" }, el("button", { textContent: "🪰 Gefüttert?", onclick: () => openCard(this.shadowRoot, this._hass, "feeding", {}) }), this._round, this._care), grid)));
   }
 
   _open(s) {
@@ -523,7 +548,7 @@ class SpiderFeedingCard extends SpiderBase {
     $.what = el("div", { className: "chips" });
     $.other = el("input", { type: "text", maxLength: 200, ariaLabel: "Etwas anderes" });
     $.save = el("button", { type: "submit", textContent: "Speichern" });
-    const form = el("form", { onsubmit: (ev) => { ev.preventDefault(); const t = $.other.value.trim(); if (t) this._save(this._answer === "ja" ? "feeding" : "skipped", t); } }, $.other, $.save);
+    const form = el("form", { onsubmit: (ev) => { ev.preventDefault(); const t = $.other.value.trim(); if (t) this._save(this._answer === "ja" ? "feeding" : this._refused ? "refused" : "skipped", t); } }, $.other, $.save);
     $.ask.append($.question, $.what, form);
     $.done = el("div", { className: "done", role: "status" });
     $.late = el("div", { className: "late" });
@@ -592,20 +617,23 @@ class SpiderFeedingCard extends SpiderBase {
     $.ask.hidden = !this._answer || !this._picked.size;
     if ($.ask.hidden) return;
     const yes = this._answer === "ja";
-    $.question.textContent = yes ? "Was wurde gefüttert?" : "Warum nicht?";
-    $.other.placeholder = yes ? "Anderes Futtertier" : "Anderer Grund";
+    const refused = !yes && this._refused;
+    $.question.textContent = yes ? "Was wurde gefüttert?" : refused ? "Welches Futter wurde verweigert?" : "Warum nicht?";
+    $.other.placeholder = yes || refused ? "Anderes Futtertier" : "Anderer Grund";
     const chosen = this._list.filter((s) => this._picked.has(s.entry_id));
-    const options = yes ? [...[...new Set(chosen.flatMap((s) => s.foods))].map((f) => [f, "feeding"]), ["Weiß ich nicht", "feeding", ""]] : REASONS;
-    $.what.replaceChildren(...options.map(([label, kind, text = label]) => el("button", { textContent: label, disabled: !ready, onclick: () => this._save(kind, text) })));
+    const eaten = yes ? "feeding" : "refused";
+    const options = yes || refused ? [...[...new Set(chosen.flatMap((s) => s.foods))].map((f) => [f, eaten]), ["Weiß ich nicht", eaten, ""]] : REASONS;
+    $.what.replaceChildren(...options.map(([label, kind, text = label]) => el("button", { textContent: label, disabled: !ready, onclick: () => {
+      if (kind === "refused" && !refused) { this._refused = true; this._draw(); } else this._save(kind, text);
+    } })));
   }
 
-  _choose(answer) { this._answer = this._answer === answer ? null : answer; this._draw(); }
+  _choose(answer) { this._refused = false; this._answer = this._answer === answer ? null : answer; this._draw(); }
 
-  async _save(kind, reason) {
+  async _save(kind, text) {
     if (this._busy || !this._picked.size) return;
     this._busy = true;
     this._draw();
-    const text = kind === "refused" ? "" : reason; // steht schon in der Art des Eintrags
     const saved = [];
     let problem = "";
     for (const s of this._list.filter((x) => this._picked.has(x.entry_id))) {
@@ -617,7 +645,7 @@ class SpiderFeedingCard extends SpiderBase {
     }
     this._busy = false;
     this._$.other.value = "";
-    if (!problem) this._answer = null;
+    if (!problem) { this._answer = null; this._refused = false; }
     if (!problem) { // weiter mit den übrigen fälligen Spinnen
       const rest = this._list.filter((s) => (this._config.spider ? true : isDue(s) && !saved.some((x) => x.s === s)));
       this._picked = new Set(rest.map((s) => s.entry_id));
@@ -634,7 +662,7 @@ class SpiderFeedingCard extends SpiderBase {
         }
         return "Rückgängig gemacht.";
       }));
-      if (reason === "Häutet sich bald") done.push(this._rest(saved.map((x) => x.s)));
+      if (text === "Häutet sich bald") done.push(this._rest(saved.map((x) => x.s)));
       if (kind === "refused") { // zum zweiten Mal hintereinander?
         const fresh = await loadSpiders(this._hass, true).catch(() => []);
         const hint = saved.map((x) => x.s).filter((s) => fresh.find((f) => f.entry_id === s.entry_id)?.premoult_hint);
@@ -660,8 +688,50 @@ class SpiderFeedingCard extends SpiderBase {
   }
 }
 
-function openFeeding(root, hass, config) {
-  const card = document.createElement("spinnen-pilot-feeding-card");
+// ------------------------------------------------------------------ Täglicher Rundgang
+class SpiderRoundCard extends SpiderBase {
+  _show(list) {
+    if (this._built) return;
+    this._built = true;
+    const spiders = list.filter((s) => !s.empty);
+    const done = spiders.length > 0 && spiders.every(checkedToday);
+    const picks = new Map(spiders.map((s) => [s.entry_id, { belly: "", water: false, leftovers: false, ...(checkedToday(s) ? { belly: s.check.belly || "", water: Boolean(s.check.water), leftovers: Boolean(s.check.leftovers) } : {}) }]));
+    const note = el("div", { role: "status", style: "margin-top:12px" });
+    const save = el("button", { className: "on", textContent: done ? "Rundgang ändern" : "Rundgang eintragen", disabled: !spiders.length, onclick: async () => {
+      save.disabled = true;
+      note.textContent = "";
+      try {
+        await this._hass.callWS({ type: "spinnen_pilot/round", checks: [...picks].map(([entry_id, p]) => ({ entry_id, ...p })) });
+        const thin = spiders.filter((s) => picks.get(s.entry_id).belly === "thin");
+        const names = (group) => group.map((s) => shortName(s.name)).join(", ");
+        const feed = thin.filter((s) => !s.premoult), rest = thin.filter((s) => s.premoult);
+        note.textContent = ["✓ Rundgang eingetragen.", feed.length && `Bald füttern: ${names(feed)}.`, rest.length && `In Häutungsruhe, nur Wasser anbieten: ${names(rest)}.`].filter(Boolean).join(" ");
+        save.textContent = "Rundgang ändern";
+        changed();
+      } catch (e) { note.textContent = `Nicht gespeichert: ${errorText(e)}`; }
+      save.disabled = false;
+    } });
+    const row = (s) => {
+      const p = picks.get(s.entry_id), buttons = [];
+      const chip = (label, is, toggle) => {
+        const b = el("button", { onclick: () => { toggle(); buttons.forEach((f) => f()); } });
+        buttons.push(() => { const on = is(); b.textContent = `${on ? "✓ " : ""}${label}`; b.classList.toggle("on", on); b.ariaPressed = String(on); });
+        return b;
+      };
+      const flag = (key, label) => chip(label, () => p[key], () => { p[key] = !p[key]; });
+      const belly = (value, label) => chip(label, () => p.belly === value, () => { p.belly = p.belly === value ? "" : value; });
+      const chips = el("div", { className: "chips", role: "group", ariaLabel: shortName(s.name) }, flag("water", "Wasser gegeben"), flag("leftovers", "Futterreste entfernt"), belly("thin", "Hinterleib dünn"), belly("full", "Hinterleib prall"));
+      buttons.forEach((f) => f());
+      return el("div", { className: "one" }, el("div", { style: "font-weight:600", textContent: shortName(s.name) }), s.premoult ? el("div", { className: "muted", textContent: "Häutungsruhe: nur schauen, Gespinst nicht öffnen" }) : null, chips);
+    };
+    this.shadowRoot.replaceChildren(el("style", { textContent: `${STYLE}.chips{display:flex;flex-wrap:wrap;gap:8px;margin-top:8px}.chips button,.save button{min-height:44px;border-radius:22px}.one{padding:12px 0;border-bottom:1px solid var(--divider-color,#ddd)}.save{margin-top:14px}` }),
+      el("ha-card", {}, el("div", { className: "pad" }, el("h3", { textContent: "Rundgang" }),
+        el("div", { className: "muted", textContent: spiders.length ? "Nur antippen, was du gemacht hast oder was auffällt. Alles andere gilt als in Ordnung." : "Noch keine Spinne eingezogen." }), ...spiders.map(row), el("div", { className: "save" }, save), note)));
+  }
+}
+
+function openCard(root, hass, name, config) {
+  const card = document.createElement(`spinnen-pilot-${name}-card`);
   card.setConfig(config);
   card.hass = hass;
   const dialog = el("dialog", {}, el("style", { textContent: `
@@ -933,6 +1003,220 @@ class SpiderHolidayCard extends SpiderPlanner {
   }
 }
 
+// ------------------------------------------------------------------ Pflege
+class SpiderCareCard extends SpiderPlanner {
+  _title = "Pflege";
+
+  async _draw() {
+    let tasks;
+    try { tasks = await this._hass.callWS({ type: "spinnen_pilot/care" }); } catch { return; }
+    const button = (textContent, onclick, className = "") => el("button", { textContent, onclick, className });
+    this._$.body.replaceChildren(el("div", { className: "muted", textContent: "Häutungsruhe und bewachte Kokons haben Pause: Dort wird nicht gestört." }),
+      ...tasks.map((t) => {
+        const when = !t.days ? "ausgeschaltet" : t.due.length ? `fällig: ${t.due.map((k) => this._name(k)).join(", ")}` : t.is_due ? "fällig" : t.next ? `wieder ${relative(t.next)}` : "gerade nicht nötig";
+        const done = () => this._do(async () => {
+          const { count } = await this._hass.callWS({ type: "spinnen_pilot/care_done", task_id: t.id });
+          return t.kind ? `${t.name}: bei ${count} ${count === 1 ? "Terrarium" : "Terrarien"} eingetragen.` : `${t.name}: erledigt.`;
+        });
+        const remove = (ev) => {
+          const b = ev.currentTarget;
+          if (b.dataset.sure) this._do(() => this._hass.callWS({ type: "spinnen_pilot/care_delete", task_id: t.id }), "Gelöscht.");
+          else { b.dataset.sure = 1; b.textContent = "Wirklich löschen?"; }
+        };
+        return el("div", { className: "box" }, el("div", { style: "font-weight:600", textContent: t.name }),
+          el("div", { className: t.is_due ? "low" : "muted", textContent: [t.days && every(t.days), when].filter(Boolean).join(" · ") }),
+          el("div", { className: "btns" }, t.is_due || (!t.kind && t.days) ? button("✓ Erledigt", done, t.is_due ? "on" : "") : null,
+            button("Ändern", () => this._edit(t)), t.kind ? null : button("Löschen", remove)));
+      }), el("div", { className: "btns" }, button("＋ Eigene Aufgabe", () => this._edit(null))));
+  }
+
+  _edit(t) {
+    const name = el("input", { type: "text", required: true, maxLength: 60, value: t?.name || "", disabled: Boolean(t?.kind), placeholder: "z. B. Lampe abstauben" });
+    const days = el("input", { type: "number", required: true, min: t ? 0 : 1, max: 365, step: 1, inputMode: "numeric", value: t ? t.days : 30 });
+    this._open([labeled("Aufgabe", name), labeled(t ? "Alle … Tage (0 = aus)" : "Alle … Tage", days)], "Speichern",
+      () => this._do(() => this._hass.callWS({ type: "spinnen_pilot/care_set", ...(t ? { task_id: t.id } : {}), name: name.value.trim(), days: Number(days.value) }), "Gespeichert."));
+  }
+}
+
+// ------------------------------------------------------------------ Fotos
+const photoCache = new Map();
+function loadPhoto(hass, entry_id, log_id, thumb = false) {
+  const key = `${log_id}${thumb}`;
+  if (!photoCache.has(key)) {
+    const answer = hass.callWS({ type: "spinnen_pilot/photo", entry_id, log_id, thumb }).then((b) => `data:image/jpeg;base64,${b}`);
+    answer.catch(() => photoCache.delete(key));
+    photoCache.set(key, answer);
+    if (!thumb) for (const k of [...photoCache.keys()].filter((x) => x.endsWith("false")).slice(0, -6)) photoCache.delete(k); // große Bilder nicht alle behalten
+  }
+  return photoCache.get(key);
+}
+// Verkleinern und als JPEG neu speichern. Dabei fallen Ort und Kameradaten weg.
+function shrink(bitmap, size, quality) {
+  const f = Math.min(1, size / Math.max(bitmap.width, bitmap.height));
+  const canvas = el("canvas", { width: Math.max(1, Math.round(bitmap.width * f)), height: Math.max(1, Math.round(bitmap.height * f)) });
+  canvas.getContext("2d").drawImage(bitmap, 0, 0, canvas.width, canvas.height);
+  return canvas.toDataURL("image/jpeg", quality);
+}
+const photoDay = (p) => toDate(p.ts).toLocaleDateString("de", { day: "numeric", month: "long", year: "numeric" });
+
+class SpiderPhotosCard extends SpiderPlanner {
+  _title = "Fotos";
+
+  _reset() { super._reset(); this._sig = null; }
+
+  _draw() {
+    const sp = this._find(this._list);
+    if (!sp) return;
+    this._sp = sp;
+    const photos = sp.photos || [];
+    const sig = JSON.stringify([sp.entry_id, photos]);
+    if (this._sig === sig) return;
+    this._sig = sig;
+    const grid = el("div", { style: "display:grid;grid-template-columns:repeat(auto-fill,minmax(96px,1fr));gap:8px" }, ...[...photos].reverse().map((p) => {
+      const img = el("img", { alt: `Foto vom ${photoDay(p)}`, style: "width:100%;aspect-ratio:1;object-fit:cover;border-radius:10px;display:block;background:var(--secondary-background-color,#eee)" });
+      loadPhoto(this._hass, sp.entry_id, p.id, true).then((src) => { img.src = src; }, () => {});
+      return el("button", { style: "padding:0;border-radius:10px;background:none;font-size:13px", onclick: () => this._view(p.id) }, img,
+        el("div", { className: "muted", style: "padding:4px 0", textContent: toDate(p.ts).toLocaleDateString("de", { day: "numeric", month: "numeric", year: "2-digit" }) }));
+    }));
+    const file = el("input", { type: "file", accept: "image/*", hidden: true, onchange: () => { if (file.files[0]) this._pick(file.files[0]); file.value = ""; } });
+    this._$.body.replaceChildren(photos.length ? grid : el("div", { className: "muted", textContent: "Noch keine Fotos. Mit einem Foto vor und nach jeder Häutung siehst du, wie sich Größe und Farbe ändern." }), file,
+      el("div", { className: "btns" }, el("button", { textContent: "📷 Foto hinzufügen", className: photos.length ? "" : "on", onclick: () => file.click() }),
+        photos.length > 1 ? el("button", { textContent: "Vergleichen", onclick: () => this._compare() }) : null));
+  }
+
+  async _pick(file) {
+    this._say("");
+    let image, thumb;
+    try {
+      const bitmap = await createImageBitmap(file, { imageOrientation: "from-image" });
+      image = shrink(bitmap, 1600, 0.82);
+      if (image.length > 2_500_000) image = shrink(bitmap, 1200, 0.7);
+      thumb = shrink(bitmap, 320, 0.75);
+      bitmap.close();
+    } catch { this._say("Dieses Bild lässt sich nicht öffnen.", true); return; }
+    const taken = localDay(new Date(file.lastModified || Date.now()));
+    const day = el("input", { type: "date", required: true, max: localDay(), value: taken <= localDay() ? taken : localDay() });
+    const text = el("input", { type: "text", maxLength: 200, placeholder: "z. B. frisch gehäutet" });
+    const raw = (url) => url.slice(url.indexOf(",") + 1);
+    this._open([el("img", { src: thumb, alt: "Ausgewähltes Foto", className: "wide", style: "max-width:220px;border-radius:12px" }), labeled("Aufgenommen am", day), labeled("Notiz (optional)", text)], "Foto speichern",
+      () => this._do(() => this._hass.callWS({ type: "spinnen_pilot/photo_add", entry_id: this._sp.entry_id, image: raw(image), thumb: raw(thumb), day: day.value, text: text.value.trim() }), "Foto gespeichert."));
+  }
+
+  _dialog(...kids) {
+    const dialog = el("dialog", {}, el("style", { textContent: `
+      dialog{border:0;border-radius:16px;padding:16px;width:min(760px,calc(100vw - 24px));max-height:90vh;box-sizing:border-box;overflow:auto;color:var(--primary-text-color);background:var(--card-background-color,#fff)}
+      dialog::backdrop{background:rgba(0,0,0,.7)}` }), ...kids);
+    dialog.addEventListener("close", () => dialog.remove());
+    this.shadowRoot.append(dialog);
+    dialog.showModal();
+    return dialog;
+  }
+
+  _view(id) {
+    const list = this._sp.photos, entry = this._sp.entry_id;
+    let i = list.findIndex((p) => p.id === id);
+    const img = el("img", { style: "display:block;width:100%;max-height:65vh;object-fit:contain;border-radius:12px" });
+    const date = el("div", { style: "font-weight:600;margin:10px 0" }), error = el("div", { className: "low", role: "alert" });
+    const back = el("button", { textContent: "‹ Älter", onclick: () => show(i - 1) }), next = el("button", { textContent: "Neuer ›", onclick: () => show(i + 1) });
+    const del = el("button", { textContent: "Löschen", onclick: async () => {
+      if (!del.dataset.sure) { del.dataset.sure = 1; del.textContent = "Wirklich löschen?"; return; }
+      try { await this._hass.callWS({ type: "spinnen_pilot/log_delete", entry_id: entry, log_id: list[i].id }); dialog.close(); changed(); } catch (e) { error.textContent = `Das ging nicht: ${errorText(e)}`; }
+    } });
+    const show = async (n) => {
+      i = n;
+      const p = list[n];
+      delete del.dataset.sure;
+      del.textContent = "Löschen";
+      back.disabled = n === 0;
+      next.disabled = n === list.length - 1;
+      date.textContent = photoDay(p);
+      img.alt = `Foto vom ${photoDay(p)}`;
+      error.textContent = "";
+      try { const src = await loadPhoto(this._hass, entry, p.id); if (i === n) img.src = src; } catch (e) { if (i === n) error.textContent = errorText(e); }
+    };
+    const dialog = this._dialog(img, date, error, el("div", { className: "btns" }, back, next, del, el("button", { textContent: "Schließen", onclick: () => dialog.close() })));
+    show(i);
+  }
+
+  // Vorschlag: letztes Foto vor und erstes nach der letzten Häutung, sonst das älteste und das neueste
+  _compare() {
+    const list = this._sp.photos, moult = this._sp.last_moult && toDate(this._sp.last_moult);
+    const before = moult && list.filter((p) => toDate(p.ts) < moult).at(-1), after = moult && list.find((p) => toDate(p.ts) >= moult);
+    const start = before && after ? [before, after] : [list[0], list.at(-1)];
+    const side = (p, label) => {
+      const img = el("img", { style: "display:block;width:100%;max-height:60vh;object-fit:contain;border-radius:12px" });
+      const pick = el("select", { ariaLabel: label }, ...list.map((x) => el("option", { value: x.id, textContent: toDate(x.ts).toLocaleDateString("de"), selected: x.id === p.id })));
+      const load = async () => {
+        const id = pick.value;
+        img.alt = `${label}: ${pick.selectedOptions[0].textContent}`;
+        try { const src = await loadPhoto(this._hass, this._sp.entry_id, id); if (pick.value === id) img.src = src; } catch { img.removeAttribute("src"); }
+      };
+      pick.onchange = load;
+      load();
+      return el("div", { style: "display:grid;gap:8px;align-content:start;min-width:0" }, pick, img);
+    };
+    const dialog = this._dialog(el("h3", { textContent: before && after ? "Vor und nach der Häutung" : "Vergleich" }),
+      el("div", { style: "display:grid;grid-template-columns:1fr 1fr;gap:12px" }, side(start[0], "Links"), side(start[1], "Rechts")),
+      el("div", { className: "btns" }, el("button", { textContent: "Schließen", onclick: () => dialog.close() })));
+  }
+}
+
+// ------------------------------------------------------------------ Fress-Statistik
+class SpiderStatsCard extends SpiderBase {
+  _show(list) {
+    const sp = this._find(list);
+    if (!sp) return this._missing(list);
+    const { fed, refused, gap, foods } = sp.food_stats, all = fed + refused;
+    const line = (left, right) => el("div", { style: "display:flex;justify-content:space-between;gap:12px;padding:6px 0" }, el("span", { textContent: left, style: "min-width:0;overflow-wrap:anywhere" }), el("span", { textContent: right, style: "white-space:nowrap" }));
+    this.shadowRoot.replaceChildren(el("style", { textContent: STYLE }), el("ha-card", {}, el("div", { className: "pad" }, el("h3", { textContent: "Futter in den letzten 90 Tagen" }),
+      ...(all ? [el("div", { style: "font-weight:600", textContent: `${fed} von ${all} angenommen (${Math.round(fed / all * 100)} %)` }),
+        gap ? el("div", { className: "muted", textContent: `Im Schnitt alle ${num(gap)} Tage gefüttert` }) : null,
+        ...foods.map((f) => line(f.food, `${f.fed} von ${f.fed + f.refused}`))] : [el("div", { className: "muted", textContent: "Noch keine Fütterungen eingetragen." })]))));
+    return undefined;
+  }
+}
+
+// ------------------------------------------------------------------ Export für Excel
+async function saveFile(name, text) {
+  if (window.spinnenSave) return window.spinnenSave(name, text);
+  const link = el("a", { href: URL.createObjectURL(new Blob([text], { type: "text/csv;charset=utf-8" })), download: name });
+  link.click();
+  setTimeout(() => URL.revokeObjectURL(link.href), 60000);
+  return `${name} gespeichert.`;
+}
+// Text, der mit = + - @ beginnt, würde Excel sonst als Formel ausführen
+const cell = (v) => {
+  const t = String(v ?? ""), safe = /^[=+\-@\t\r]/.test(t) ? `'${t}` : t;
+  return /[";\r\n]/.test(safe) ? `"${safe.replaceAll('"', '""')}"` : safe;
+};
+
+class SpiderExportCard extends SpiderPlanner {
+  _title = "Tagebuch exportieren";
+
+  _reset() { super._reset(); this._who = null; }
+
+  _draw() {
+    if (this._who) return;
+    this._who = el("select", {}, el("option", { value: "", textContent: "Alle Spinnen" }), ...this._list.map((s) => el("option", { value: s.entry_id, textContent: shortName(s.name) })));
+    this._$.body.replaceChildren(el("div", { className: "muted", textContent: "Speichert alle Einträge als Tabelle für Excel. Fotos sind nicht dabei." }), el("div", { style: "margin-top:12px" }, labeled("Welche?", this._who)),
+      el("div", { className: "btns" }, el("button", { textContent: "Als Datei speichern", className: "on", onclick: () => this._do(() => this._export()) })));
+  }
+
+  async _export() {
+    const rows = [["Spinne", "Art", "Geschlecht", "Datum", "Uhrzeit", "Eintrag", "Fresshaut", "Text"]];
+    const chosen = this._list.filter((s) => !this._who.value || s.entry_id === this._who.value);
+    for (const s of chosen) {
+      const log = await this._hass.callWS({ type: "spinnen_pilot/log", entry_id: s.entry_id, limit: 5000 });
+      for (const e of log.reverse()) {
+        const d = new Date(e.ts);
+        rows.push([shortName(s.name), s.species, SEX[s.sex] || "", d.toLocaleDateString("de", { day: "2-digit", month: "2-digit", year: "numeric" }), clock(d), e.label, e.data?.instar || "", e.text]);
+      }
+    }
+    const who = chosen.length === 1 ? shortName(chosen[0].name).replace(/[^\wäöüÄÖÜß.-]+/g, "-") : "alle";
+    return saveFile(`spinnen-${who}-${localDay()}.csv`, `\ufeff${rows.map((r) => r.map(cell).join(";")).join("\r\n")}\r\n`);
+  }
+}
+
 // ------------------------------------------------------------------ Zucht
 const STEP = { mating: "Verpaart", cocoon: "Kokon", hatch: "Jungtiere geschlüpft", split: "Jungtiere vereinzelt" };
 const STEP_BUTTON = { cocoon: "🥚 Kokon ist da", hatch: "🐣 Jungtiere geschlüpft", split: "🫙 Jungtiere vereinzelt" };
@@ -1085,15 +1369,16 @@ class SpiderStrategy extends HTMLElement {
         ...list.map((s) => ({
           type: "sections", title: shortName(s.name), path: viewPath(s), max_columns: 3,
           sections: [
-            { type: "grid", column_span: 2, cards: [{ type: "custom:spinnen-pilot-card", spider: s.entry_id, ...full }] },
+            { type: "grid", column_span: 2, cards: [{ type: "custom:spinnen-pilot-card", spider: s.entry_id, ...full }, { type: "custom:spinnen-pilot-photos-card", spider: s.entry_id, ...full }] },
             { type: "grid", cards: [
               { type: "custom:spinnen-pilot-log-card", spider: s.entry_id, ...full },
+              { type: "custom:spinnen-pilot-stats-card", spider: s.entry_id, ...full },
               ...(s.temp_entity || s.hum_entity ? [{ type: "history-graph", title: "Klima, letzte 48 Stunden", hours_to_show: 48, entities: [s.temp_entity, s.hum_entity].filter(Boolean), ...full }] : []),
             ] },
           ],
         })),
         ...[["Zucht", "breeding"], ["Urlaub", "holiday"]].map(([title, card]) => ({ type: "sections", title, path: title.toLowerCase(), max_columns: 3, sections: [{ type: "grid", column_span: 3, cards: [{ type: `custom:spinnen-pilot-${card}-card`, ...full }] }] })),
-        { type: "sections", title: "Einstellungen", path: "einstellungen", max_columns: 3, sections: [{ type: "grid", column_span: 3, cards: [{ type: "custom:spinnen-pilot-age-card", ...full }, { type: "custom:spinnen-pilot-stock-card", ...full }] }] },
+        { type: "sections", title: "Einstellungen", path: "einstellungen", max_columns: 3, sections: [{ type: "grid", column_span: 3, cards: [{ type: "custom:spinnen-pilot-age-card", ...full }, { type: "custom:spinnen-pilot-stock-card", ...full }, { type: "custom:spinnen-pilot-care-card", ...full }, { type: "custom:spinnen-pilot-export-card", ...full }] }] },
       ],
     };
   }
@@ -1105,10 +1390,15 @@ define("spinnen-pilot-card", SpiderCard);
 define("spinnen-pilot-overview-card", SpiderOverviewCard);
 define("spinnen-pilot-log-card", SpiderLogCard);
 define("spinnen-pilot-feeding-card", SpiderFeedingCard);
+define("spinnen-pilot-round-card", SpiderRoundCard);
 define("spinnen-pilot-age-card", SpiderAgeCard);
 define("spinnen-pilot-stock-card", SpiderStockCard);
 define("spinnen-pilot-holiday-card", SpiderHolidayCard);
 define("spinnen-pilot-breeding-card", SpiderBreedingCard);
+define("spinnen-pilot-care-card", SpiderCareCard);
+define("spinnen-pilot-photos-card", SpiderPhotosCard);
+define("spinnen-pilot-stats-card", SpiderStatsCard);
+define("spinnen-pilot-export-card", SpiderExportCard);
 define("ll-strategy-dashboard-spinnen-pilot", SpiderStrategy);
 
 window.customCards = window.customCards || [];
@@ -1116,9 +1406,14 @@ window.customCards.push(
   { type: "spinnen-pilot-card", name: "Spinne", description: "Terrarium mit Klima, Fütterung und Häutung." },
   { type: "spinnen-pilot-overview-card", name: "Alle Spinnen", description: "Übersicht aller Spinnen." },
   { type: "spinnen-pilot-feeding-card", name: "Gefüttert?", description: "Fütterung für mehrere Spinnen auf einmal eintragen." },
+  { type: "spinnen-pilot-round-card", name: "Rundgang", description: "Tägliche Kontrolle aller Terrarien." },
   { type: "spinnen-pilot-age-card", name: "Alter der Spinnen", description: "Alter und Fütterungsabstand." },
   { type: "spinnen-pilot-stock-card", name: "Futtervorrat", description: "Was ist da und wie lange reicht es?" },
   { type: "spinnen-pilot-holiday-card", name: "Spinnen-Urlaub", description: "Liste für die Vertretung." },
   { type: "spinnen-pilot-breeding-card", name: "Spinnen-Zucht", description: "Verpaarung, Kokon und Schlupf." },
+  { type: "spinnen-pilot-care-card", name: "Spinnen-Pflege", description: "Reinigung, Substrat und eigene Aufgaben." },
+  { type: "spinnen-pilot-photos-card", name: "Spinnen-Fotos", description: "Fotos einer Spinne mit Vergleich." },
+  { type: "spinnen-pilot-stats-card", name: "Fress-Statistik", description: "Was wurde angenommen, was verweigert?" },
+  { type: "spinnen-pilot-export-card", name: "Tagebuch exportieren", description: "Alle Einträge als Tabelle." },
   { type: "spinnen-pilot-log-card", name: "Spinnen-Tagebuch", description: "Letzte Einträge einer Spinne." },
 );

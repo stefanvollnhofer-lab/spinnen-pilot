@@ -3,7 +3,8 @@ from __future__ import annotations
 
 import json
 import logging
-from datetime import timedelta
+import uuid
+from datetime import datetime, time, timedelta
 from pathlib import Path
 
 import homeassistant.helpers.config_validation as cv
@@ -18,10 +19,11 @@ from homeassistant.helpers.storage import Store
 from homeassistant.helpers.typing import ConfigType
 from homeassistant.util import dt as dt_util
 
-from . import logic
+from . import logic, photos
+from .care import Care
 from .dashboard import register_dashboard
 from .holiday import Holiday
-from .logic import DOMAIN, HOLIDAY, KINDS
+from .logic import CARE, DOMAIN, HOLIDAY, KINDS
 from .panel_api import AppView, DisplayView
 from .runtime import SpiderRuntime
 from .stock import Stock
@@ -49,7 +51,7 @@ def ws_list(hass: HomeAssistant, connection: websocket_api.ActiveConnection, msg
 @websocket_api.websocket_command({
     vol.Required("type"): f"{DOMAIN}/log",
     vol.Required("entry_id"): str,
-    vol.Optional("limit", default=100): vol.All(int, vol.Range(min=1, max=3500)),
+    vol.Optional("limit", default=100): vol.All(int, vol.Range(min=1, max=5000)),
 })
 @callback
 def ws_log(hass: HomeAssistant, connection: websocket_api.ActiveConnection, msg: dict) -> None:
@@ -63,7 +65,7 @@ def ws_log(hass: HomeAssistant, connection: websocket_api.ActiveConnection, msg:
 @websocket_api.websocket_command({
     vol.Required("type"): f"{DOMAIN}/log_add",
     vol.Required("entry_id"): str,
-    vol.Required("kind"): vol.In([k for k in KINDS if k != "premoult"]),
+    vol.Required("kind"): vol.In([k for k in KINDS if k not in ("premoult", "check", "photo")]),
     vol.Optional("text", default=""): vol.All(str, vol.Length(max=500)),
     vol.Optional("ts"): str,
     vol.Optional("instar"): vol.All(int, vol.Range(min=1, max=20)),
@@ -143,6 +145,115 @@ async def ws_log_edit(hass: HomeAssistant, connection: websocket_api.ActiveConne
     if rt is None or not await rt.async_log_edit(msg["log_id"], msg["kind"], msg["text"]):
         connection.send_error(msg["id"], "not_found", "Eintrag nicht gefunden")
         return
+    connection.send_result(msg["id"])
+
+
+@websocket_api.websocket_command({
+    vol.Required("type"): f"{DOMAIN}/round",
+    vol.Required("checks"): vol.All([{
+        vol.Required("entry_id"): str,
+        vol.Optional("belly", default=""): vol.In(["", "thin", "full"]),
+        vol.Optional("water", default=False): bool,
+        vol.Optional("leftovers", default=False): bool,
+    }], vol.Length(min=1, max=100)),
+})
+@websocket_api.async_response
+async def ws_round(hass: HomeAssistant, connection: websocket_api.ActiveConnection, msg: dict) -> None:
+    """Täglicher Rundgang für alle Terrarien auf einmal."""
+    todo = [(_runtime(hass, c["entry_id"]), c) for c in msg["checks"]]
+    if any(rt is None or logic.opt(rt.cfg, "empty") for rt, _ in todo):
+        connection.send_error(msg["id"], "not_found", "Spinne nicht gefunden")
+        return
+    for rt, c in todo:
+        await rt.async_check(c["belly"], c["water"], c["leftovers"])
+    connection.send_result(msg["id"])
+
+
+@websocket_api.websocket_command({
+    vol.Required("type"): f"{DOMAIN}/photo_add",
+    vol.Required("entry_id"): str,
+    vol.Required("image"): vol.All(str, vol.Length(max=3_000_000)),
+    vol.Required("thumb"): vol.All(str, vol.Length(max=200_000)),
+    vol.Required("day"): cv.date,
+    vol.Optional("text", default=""): vol.All(str, vol.Length(max=200)),
+})
+@websocket_api.async_response
+async def ws_photo_add(hass: HomeAssistant, connection: websocket_api.ActiveConnection, msg: dict) -> None:
+    """Foto speichern; im Tagebuch steht ein Eintrag mit derselben Nummer."""
+    if (rt := _runtime(hass, msg["entry_id"])) is None:
+        connection.send_error(msg["id"], "not_found", "Spinne nicht gefunden")
+        return
+    image, thumb = photos.decode(msg["image"]), photos.decode(msg["thumb"])
+    now = dt_util.now()
+    if image is None or thumb is None or msg["day"] > now.date():
+        connection.send_error(msg["id"], "invalid_format", "Bild oder Datum ungültig")
+        return
+    if sum(e["kind"] == "photo" for e in rt.entries) >= photos.MAX_PHOTOS:
+        connection.send_error(msg["id"], "invalid_format", f"Höchstens {photos.MAX_PHOTOS} Fotos je Spinne. Bitte zuerst alte löschen")
+        return
+    photo_id = uuid.uuid4().hex[:12]
+    await hass.async_add_executor_job(photos.save, photos.folder(hass, msg["entry_id"]), photo_id, image, thumb)
+    ts = now if msg["day"] == now.date() else datetime.combine(msg["day"], time(12), now.tzinfo)
+    connection.send_result(msg["id"], await rt.async_log("photo", msg["text"].strip(), ts, None, photo_id))
+
+
+@websocket_api.websocket_command({
+    vol.Required("type"): f"{DOMAIN}/photo",
+    vol.Required("entry_id"): str,
+    vol.Required("log_id"): str,
+    vol.Optional("thumb", default=False): bool,
+})
+@websocket_api.async_response
+async def ws_photo(hass: HomeAssistant, connection: websocket_api.ActiveConnection, msg: dict) -> None:
+    """Ein Foto als Base64. Nur Nummern, die im Tagebuch stehen."""
+    rt = _runtime(hass, msg["entry_id"])
+    known = rt is not None and any(e["kind"] == "photo" and e["id"] == msg["log_id"] for e in rt.entries)
+    data = await hass.async_add_executor_job(photos.load, photos.folder(hass, msg["entry_id"]), msg["log_id"], msg["thumb"]) if known else None
+    if data is None:
+        connection.send_error(msg["id"], "not_found", "Foto nicht gefunden")
+        return
+    connection.send_result(msg["id"], data)
+
+
+@websocket_api.websocket_command({vol.Required("type"): f"{DOMAIN}/care"})
+@callback
+def ws_care(hass: HomeAssistant, connection: websocket_api.ActiveConnection, msg: dict) -> None:
+    """Pflegeaufgaben und was fällig ist."""
+    connection.send_result(msg["id"], hass.data[CARE].state())
+
+
+@websocket_api.websocket_command({
+    vol.Required("type"): f"{DOMAIN}/care_set",
+    vol.Optional("task_id"): str,
+    vol.Required("name"): vol.All(str, vol.Strip, vol.Length(min=1, max=60)),
+    vol.Required("days"): vol.All(int, vol.Range(min=0, max=365)),
+})
+@websocket_api.async_response
+async def ws_care_set(hass: HomeAssistant, connection: websocket_api.ActiveConnection, msg: dict) -> None:
+    care = hass.data[CARE]
+    if "task_id" in msg and care.find(msg["task_id"]) is None:
+        connection.send_error(msg["id"], "not_found", "Aufgabe nicht gefunden")
+        return
+    if len(care.tasks) >= 50 and "task_id" not in msg:
+        connection.send_error(msg["id"], "invalid_format", "Höchstens 50 Aufgaben")
+        return
+    await care.async_set(msg.get("task_id"), msg["name"], msg["days"])
+    connection.send_result(msg["id"])
+
+
+@websocket_api.websocket_command({vol.Required("type"): f"{DOMAIN}/care_done", vol.Required("task_id"): str})
+@websocket_api.async_response
+async def ws_care_done(hass: HomeAssistant, connection: websocket_api.ActiveConnection, msg: dict) -> None:
+    if (task := hass.data[CARE].find(msg["task_id"])) is None:
+        connection.send_error(msg["id"], "not_found", "Aufgabe nicht gefunden")
+        return
+    connection.send_result(msg["id"], {"count": await hass.data[CARE].async_done(task)})
+
+
+@websocket_api.websocket_command({vol.Required("type"): f"{DOMAIN}/care_delete", vol.Required("task_id"): str})
+@websocket_api.async_response
+async def ws_care_delete(hass: HomeAssistant, connection: websocket_api.ActiveConnection, msg: dict) -> None:
+    await hass.data[CARE].async_delete(msg["task_id"])
     connection.send_result(msg["id"])
 
 
@@ -229,11 +340,14 @@ async def async_setup(hass: HomeAssistant, config: ConfigType) -> bool:
         [StaticPathConfig(f"/{DOMAIN}", str(Path(__file__).parent / "frontend"), cache_headers=False)]
     )
     for command in (ws_list, ws_log, ws_log_add, ws_log_delete, ws_premoult, ws_stage,
-                    ws_log_edit, ws_stock, ws_stock_set, ws_stock_delete,
+                    ws_log_edit, ws_round, ws_photo_add, ws_photo,
+                    ws_care, ws_care_set, ws_care_done, ws_care_delete, ws_stock, ws_stock_set, ws_stock_delete,
                     ws_holiday, ws_holiday_set, ws_holiday_finish, ws_holiday_calendar):
         websocket_api.async_register_command(hass, command)
     hass.data[DOMAIN] = stock = Stock(hass)
     await stock.async_load()
+    hass.data[CARE] = care = Care(hass)
+    await care.async_load()
     hass.data[HOLIDAY] = holiday = Holiday(hass)
     await holiday.async_load()
     holiday.async_watch()
@@ -268,5 +382,6 @@ async def async_unload_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
 
 
 async def async_remove_entry(hass: HomeAssistant, entry: ConfigEntry) -> None:
-    """Spinne gelöscht: ihr Tagebuch mit entfernen."""
+    """Spinne gelöscht: ihr Tagebuch und ihre Fotos mit entfernen."""
+    await hass.async_add_executor_job(photos.delete_all, photos.folder(hass, entry.entry_id))
     await Store(hass, 1, f"{DOMAIN}.{entry.entry_id}").async_remove()

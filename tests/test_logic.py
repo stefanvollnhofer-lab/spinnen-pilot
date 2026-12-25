@@ -306,6 +306,68 @@ class Warn(unittest.TestCase):
         c.update(T0 + 181 * M, 32, 90, False)
         self.assertEqual(list(c.active), ["hot", "wet"])
 
+    def test_frozen(self):
+        self.assertIsNone(L.frozen_since([], T0))
+        self.assertIsNone(L.frozen_since([T0 - 300 * M, T0 - 119 * M], T0))
+        self.assertEqual(L.frozen_since([T0 - 300 * M, T0 - 120 * M], T0), T0 - 120 * M)
+        self.assertIsNone(L.frozen_since([T0 - 300 * M], T0))
+        c = L.Climate(self.cfg)
+        c.update(T0, 35, 30, False)
+        self.assertEqual(len(c.update(T0 + 15 * M, 35, 30, False)), 2)
+        self.assertEqual(c.update(T0 + 120 * M, 35, 30, False, 500, 500, frozen=T0), [f"Seit {T0:%H:%M} Uhr keine neuen Messwerte"])
+        self.assertEqual(list(c.active), ["frozen"])
+        self.assertFalse(c.spray_due(T0 + 200 * M))
+
+    def test_day_and_night(self):
+        at = lambda h, m=0: T0.replace(hour=h, minute=m)
+        self.assertEqual([L.temp_low_now({}, at(h)) for h in (7, 8, 9, 10, 19, 20, 0)], [18, 18, 18, 20, 20, 18, 18])
+        self.assertEqual(L.temp_low_now({"temp_low": 15}, at(0)), 15)
+        self.assertEqual([L.goal({}, t, at(12)) for t in (23.9, 24, 29, 29.1, None)], ["cool", "", "", "warm", ""])
+        self.assertEqual(L.goal({}, 20, at(9)), "")
+        day = T0.date().isoformat()
+        self.assertEqual([L.phase({}, at(8)), L.phase({}, at(20)), L.phase({}, at(7) + D)], [f"{day} day", f"{day} night", f"{day} night"])
+        shift = {"day_from": "18:00:00", "day_to": "02:00:00"}
+        self.assertEqual([L.phase(shift, at(19)), L.phase(shift, at(1) + D), L.phase(shift, at(3) + D)], [f"{day} day", f"{day} day", f"{(T0 + D).date()} night"])
+        r = {}
+        self.assertEqual([L.add_range(r, "a", t) for t in (22, 22, 21, 25)], [True, False, True, True])
+        self.assertEqual(r, {"a": [21, 25]})
+
+    def test_round(self):
+        e = []
+        self.assertIsNone(L.next_feeding(e, {}))
+        L.add_entry(e, "check", T0, data={"belly": "thin"})
+        self.assertEqual(L.next_feeding(e, {}), T0.date())
+        L.add_entry(e, "feeding", T0 + M)
+        self.assertEqual(L.next_feeding(e, {}), (T0 + 4 * D).date())
+        L.add_entry(e, "check", T0 + 2 * D, data={"belly": "thin"})
+        self.assertEqual(L.next_feeding(e, {}), (T0 + 2 * D).date())
+        L.add_entry(e, "refused", T0 + 2 * D + M)
+        self.assertEqual(L.next_feeding(e, {}), (T0 + 3 * D).date())
+        L.add_entry(e, "check", T0 + 3 * D, data={"belly": "full"})
+        self.assertEqual(L.next_feeding(e, {}), (T0 + 4 * D).date())
+        self.assertEqual(L.check_text("", False, False), "alles in Ordnung")
+        self.assertEqual(L.check_text("thin", True, True), "Wasser gegeben, Futterreste entfernt, Hinterleib dünn")
+
+    def test_care(self):
+        t = {"id": "x", "kind": "cleaning", "name": "R", "days": 30, "since": (T0 - 30 * D).date().isoformat()}
+        a, b, c = [], [], []
+        L.add_entry(a, "cleaning", T0 - 10 * D)
+        L.add_entry(b, "cleaning", T0 - 200 * D)
+        L.add_entry(c, "cocoon", T0 - D)
+        r = L.care_state(t, [("a", a, {}), ("b", b, {}), ("c", c, {}), ("d", [], {"empty": True})], T0.date())
+        self.assertEqual((r["due"], r["is_due"], r["next"]), (["b"], True, T0.date().isoformat()))
+        self.assertFalse(L.care_state({**t, "days": 0}, [("b", b, {})], T0.date())["is_due"])
+        own = {"id": "y", "name": "L", "days": 7, "since": (T0 - 6 * D).date().isoformat()}
+        self.assertEqual([L.care_state(own, [], (T0 + n * D).date())["is_due"] for n in (0, 1)], [False, True])
+
+    def test_food_stats(self):
+        e = []
+        self.assertEqual(L.food_stats(e, T0.date()), {"fed": 0, "refused": 0, "gap": None, "foods": []})
+        for d, k, text in ((100, "feeding", "Alt"), (12, "feeding", "Heimchen, klein"), (8, "refused", "heimchen"), (7, "feeding", ""), (2, "feeding", "Fliegen"), (1, "refused", "")):
+            L.add_entry(e, k, T0 - d * D, text)
+        self.assertEqual(L.food_stats(e, T0.date()), {"fed": 3, "refused": 2, "gap": 5.0, "foods": [
+            {"food": "Heimchen", "fed": 1, "refused": 1}, {"food": "Fliegen", "fed": 1, "refused": 0}]})
+
     def test_sensor_lost(self):
         c = L.Climate(self.cfg)
         c.update(T0, None, 55, False)

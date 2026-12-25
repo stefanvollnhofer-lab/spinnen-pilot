@@ -41,6 +41,11 @@ def _schema(hass: HomeAssistant, cfg: dict[str, Any], with_name: bool) -> vol.Sc
     sensor("hum_entity", "humidity")
     add("temp_low", _number(5, 35, 0.5, "°C"))
     add("temp_high", _number(15, 45, 0.5, "°C"))
+    add("temp_night", _number(5, 35, 0.5, "°C"))
+    add("goal_low", _number(5, 40, 0.5, "°C"))
+    add("goal_high", _number(5, 45, 0.5, "°C"))
+    add("day_from", s.TimeSelector())
+    add("day_to", s.TimeSelector())
     add("hum_low", _number(0, 95, 1, "%"))
     add("hum_high", _number(5, 100, 1, "%"))
     add("spray_detect", s.BooleanSelector())
@@ -59,6 +64,8 @@ def _schema(hass: HomeAssistant, cfg: dict[str, Any], with_name: bool) -> vol.Sc
 def _errors(data: dict[str, Any]) -> dict[str, str]:
     if data["temp_low"] >= data["temp_high"]:
         return {"temp_low": "limits"}
+    if data["goal_low"] >= data["goal_high"]:
+        return {"goal_low": "limits"}
     if data["hum_low"] >= data["hum_high"]:
         return {"hum_low": "limits"}
     return {}

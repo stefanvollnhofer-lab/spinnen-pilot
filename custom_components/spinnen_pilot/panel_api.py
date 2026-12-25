@@ -10,7 +10,7 @@ from homeassistant.components.http.data_validator import RequestDataValidator
 from homeassistant.util import dt as dt_util
 
 from . import logic
-from .logic import DOMAIN, HOLIDAY, KINDS
+from .logic import CARE, DOMAIN, HOLIDAY, KINDS
 
 
 def _place(title: str) -> str:
@@ -89,6 +89,7 @@ class AppView(HomeAssistantView):
         hass = request.app[KEY_HASS]
         away = hass.data[HOLIDAY].active
         now = dt_util.now()
+        names = {rt.entry.entry_id: _place(rt.entry.title) for rt in _runtimes(hass)}
         return self.json({
             "places": {_place(rt.entry.title): {
                 "n": rt.next_feeding.toordinal() - 719163 if rt.next_feeding and not away else 0,
@@ -96,6 +97,8 @@ class AppView(HomeAssistantView):
             } for rt in _runtimes(hass)},
             "stock": "" if away else hass.data[DOMAIN].state()["text"],
             "breed": [] if away else [f"{_place(rt.entry.title)}: {b['todo']}" for rt in _runtimes(hass) if (b := rt.breeding) and b["todo"]],
+            "care": [] if away else [t["name"] + (": " + ", ".join(names[k] for k in t["due"]) if t["due"] else "")
+                                     for t in hass.data[CARE].state() if t["is_due"]],
         })
 
     @RequestDataValidator(vol.Schema({
