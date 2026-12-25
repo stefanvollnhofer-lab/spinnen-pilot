@@ -124,6 +124,81 @@ class Hints(unittest.TestCase):
         self.assertFalse(c.spray_due(T0 + 61 * M))
 
 
+class Breeding(unittest.TestCase):
+    def test_steps(self):
+        e, day = [], T0.date()
+        self.assertIsNone(L.breeding(e, day))
+        L.add_entry(e, "mating", T0, "2.1 Bahama")
+        b = L.breeding(e, day)
+        self.assertEqual((b["step"], b["next"], b["from"], b["to"], b["todo"]), ("mating", "cocoon", "2027-01-07", "2027-02-04", ""))
+        self.assertIn("möglich", L.breeding(e, day + 14 * D)["todo"])
+        self.assertIn("Noch kein Kokon", L.breeding(e, day + 43 * D)["todo"])
+        L.add_entry(e, "cocoon", T0 + 20 * D)
+        day += 20 * D
+        self.assertEqual(L.breeding(e, day)["partner"], "2.1 Bahama")
+        self.assertEqual([L.breeding(e, day + n * D)["todo"][:9] for n in (0, 7, 21, 43)], ["", "Kleine Fr", "Die Jungt", "Noch kein"])
+        L.add_entry(e, "hatch", T0 + 45 * D, "80")
+        self.assertEqual(L.breeding(e, T0.date() + 45 * D)["next"], "split")
+        self.assertIn("einzeln", L.breeding(e, T0.date() + 52 * D)["todo"])
+        L.add_entry(e, "split", T0 + 53 * D)
+        self.assertEqual((L.breeding(e, day)["next"], L.breeding(e, day)["todo"]), (None, ""))
+        L.add_entry(e, "breed_end", T0 + 54 * D)
+        self.assertIsNone(L.breeding(e, day))
+
+    def test_cocoon_without_mating(self):
+        e = []
+        L.add_entry(e, "cocoon", T0)
+        self.assertFalse(L.breeding(e, T0.date())["mated"])
+
+    def test_guarding_is_not_premoult(self):
+        e = []
+        L.add_entry(e, "cocoon", T0)
+        for i in (1, 2):
+            L.add_entry(e, "refused", T0 + i * D)
+        self.assertFalse(L.premoult_hint(e, {}))
+
+
+class Holiday(unittest.TestCase):
+    plan = {"from": "2026-12-27", "to": "2027-01-03", "spray": 3, "note": ""}
+
+    def test_plan(self):
+        a, b, c = [], [], []
+        L.add_entry(a, "feeding", T0 - D)  # fällig am 27.
+        L.add_entry(b, "feeding", T0 - 9 * D)  # überfällig: gleich am ersten Tag
+        L.add_entry(c, "feeding", T0)
+        L.add_entry(c, "premoult", T0, data={"on": True})
+        r = L.holiday_days(self.plan, [("a", a, {}), ("b", b, {"stage": "adult"}), ("c", c, {}), ("d", [], {}), ("e", a, {"empty": True})])
+        self.assertEqual({d["date"][5:]: d["feed"] for d in r["days"] if d["feed"]}, {"12-27": ["a", "b"], "12-31": ["a"], "01-02": ["b"]})
+        self.assertEqual([d["date"][5:] for d in r["days"] if d["spray"]], ["12-27", "12-30", "01-02"])
+        self.assertEqual((r["rest"], r["unknown"]), (["c"], ["d"]))
+
+    def test_plan_stays_the_same_and_misses_only_open_days(self):
+        e = []
+        L.add_entry(e, "feeding", T0 - D)
+        self.assertEqual(L.holiday_missing(self.plan, "a", e, {}, date(2026, 12, 30)), [date(2026, 12, 27)])
+        L.add_entry(e, "feeding", T0 + 4 * D)  # am 28. selbst eingetragen
+        self.assertEqual(L.holiday_missing(self.plan, "a", e, {}, date(2027, 1, 5)), [date(2026, 12, 27), date(2026, 12, 31)])
+        L.add_entry(e, "skipped", T0 + 7 * D)
+        self.assertEqual(L.holiday_missing(self.plan, "a", e, {}, date(2027, 1, 5)), [date(2026, 12, 27)])
+
+    def test_active(self):
+        self.assertEqual([L.holiday_active(self.plan, date(2026, 12, 26) + n * D) for n in (0, 1, 8, 9)], [False, True, True, False])
+        self.assertFalse(L.holiday_active(None, T0.date()))
+
+    def test_breeding_in_plan(self):
+        e = []
+        L.add_entry(e, "cocoon", T0 - 15 * D)
+        r = L.holiday_days({**self.plan, "spray": 0}, [("a", e, {})])
+        self.assertEqual(r["days"], [{"date": "2026-12-30", "feed": [], "spray": False, "breed": [{"key": "a", "next": "hatch"}]}])
+
+    def test_usual_spray_gap(self):
+        e = []
+        for d in (0, 2, 4, 7):
+            L.add_entry(e, "spray", T0 - d * D)
+        self.assertEqual(L.spray_every([e], T0.date()), 2)
+        self.assertIsNone(L.spray_every([e[:2]], T0.date()))
+
+
 class Stock(unittest.TestCase):
     today = T0.date()
 

@@ -20,7 +20,8 @@ from homeassistant.util import dt as dt_util
 
 from . import logic
 from .dashboard import register_dashboard
-from .logic import DOMAIN, KINDS
+from .holiday import Holiday
+from .logic import DOMAIN, HOLIDAY, KINDS
 from .panel_api import AppView, DisplayView
 from .runtime import SpiderRuntime
 from .stock import Stock
@@ -179,6 +180,37 @@ async def ws_stock_delete(hass: HomeAssistant, connection: websocket_api.ActiveC
     connection.send_result(msg["id"])
 
 
+@websocket_api.websocket_command({vol.Required("type"): f"{DOMAIN}/holiday"})
+@callback
+def ws_holiday(hass: HomeAssistant, connection: websocket_api.ActiveConnection, msg: dict) -> None:
+    """Urlaub mit Tagesplan für die Vertretung."""
+    connection.send_result(msg["id"], hass.data[HOLIDAY].state())
+
+
+@websocket_api.websocket_command({
+    vol.Required("type"): f"{DOMAIN}/holiday_set",
+    vol.Required("from"): cv.date,
+    vol.Required("to"): cv.date,
+    vol.Optional("spray", default=0): vol.All(int, vol.Range(min=0, max=14)),
+    vol.Optional("note", default=""): vol.All(str, vol.Length(max=1000)),
+})
+@websocket_api.async_response
+async def ws_holiday_set(hass: HomeAssistant, connection: websocket_api.ActiveConnection, msg: dict) -> None:
+    first, end = msg["from"], msg["to"]
+    if end < first or end < dt_util.now().date() or (end - first).days >= logic.HOLIDAY_MAX_DAYS:
+        connection.send_error(msg["id"], "invalid_format", f"Bitte einen Zeitraum bis {logic.HOLIDAY_MAX_DAYS} Tage wählen, der noch nicht vorbei ist")
+        return
+    await hass.data[HOLIDAY].async_set({"from": first.isoformat(), "to": end.isoformat(), "spray": msg["spray"], "note": msg["note"].strip()})
+    connection.send_result(msg["id"])
+
+
+@websocket_api.websocket_command({vol.Required("type"): f"{DOMAIN}/holiday_finish", vol.Required("fed"): bool})
+@websocket_api.async_response
+async def ws_holiday_finish(hass: HomeAssistant, connection: websocket_api.ActiveConnection, msg: dict) -> None:
+    """Urlaub beenden oder löschen, auf Wunsch die Fütterungen laut Plan nachtragen."""
+    connection.send_result(msg["id"], {"count": await hass.data[HOLIDAY].async_finish(msg["fed"])})
+
+
 def _version() -> str:
     return json.loads((Path(__file__).parent / "manifest.json").read_text(encoding="utf-8"))["version"]
 
@@ -189,10 +221,13 @@ async def async_setup(hass: HomeAssistant, config: ConfigType) -> bool:
         [StaticPathConfig(f"/{DOMAIN}", str(Path(__file__).parent / "frontend"), cache_headers=False)]
     )
     for command in (ws_list, ws_log, ws_log_add, ws_log_delete, ws_premoult, ws_stage,
-                    ws_log_edit, ws_stock, ws_stock_set, ws_stock_delete):
+                    ws_log_edit, ws_stock, ws_stock_set, ws_stock_delete,
+                    ws_holiday, ws_holiday_set, ws_holiday_finish):
         websocket_api.async_register_command(hass, command)
     hass.data[DOMAIN] = stock = Stock(hass)
     await stock.async_load()
+    hass.data[HOLIDAY] = holiday = Holiday(hass)
+    await holiday.async_load()
     hass.http.register_view(DisplayView())
     hass.http.register_view(AppView())
     version = await hass.async_add_executor_job(_version)

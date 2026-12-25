@@ -5,7 +5,8 @@ const REFRESH_MS = 5000;
 const DAY = 86400000;
 const KIND = {
   feeding: ["Gefüttert", "🪰"], refused: ["Futter verweigert", "🚫"], skipped: ["Nicht gefüttert", "⏭️"], spray: ["Besprüht", "💧"], moult: ["Gehäutet", "✨"],
-  premoult: ["Häutungsruhe", "💤"], cocoon: ["Kokon", "🥚"], cleaning: ["Gereinigt", "🧹"], substrate: ["Substrat geprüft", "🪴"], note: ["Notiz", "📝"],
+  premoult: ["Häutungsruhe", "💤"], mating: ["Verpaart", "❤️"], cocoon: ["Kokon", "🥚"], hatch: ["Geschlüpft", "🐣"], split: ["Vereinzelt", "🫙"], breed_end: ["Zucht beendet", "🏁"],
+  cleaning: ["Gereinigt", "🧹"], substrate: ["Substrat geprüft", "🪴"], note: ["Notiz", "📝"],
 };
 const STATE = { ok: "Alles gut", hungry: "Futter fällig", premoult: "Häutungsruhe", warning: "Warnung", empty: "Leer" };
 const SEX = { female: "Weibchen", male: "Männchen" };
@@ -63,7 +64,7 @@ function loadSpiders(hass, force = false) {
   answer.catch(() => { cache.at = 0; });
   return answer;
 }
-const changed = () => window.dispatchEvent(new CustomEvent("spinnen-pilot-changed"));
+const changed = () => { cache.at = 0; window.dispatchEvent(new CustomEvent("spinnen-pilot-changed")); };
 
 const colorsOf = (sp) => COLORS[sp.look] || COLORS.grey; // Auswahl: look() in logic.py
 
@@ -279,6 +280,7 @@ class SpiderCard extends SpiderBase {
       ["Besprüht", sp.last_spray ? relative(sp.last_spray) : "noch nicht eingetragen"],
     ];
     if (sp.moult_gaps?.length) facts.push(["Zwischen den Häutungen", `${sp.moult_gaps.join(", ")} Tage`]);
+    if (sp.breeding) facts.push(["Zucht", `${STEP[sp.breeding.step]} ${relative(sp.breeding.since)}`]);
     $.hint.hidden = !sp.premoult_hint;
     $.facts.replaceChildren(...facts.map(([k, v]) => el("div", {}, el("div", { className: "muted", textContent: k }), el("div", { textContent: v }))));
     $.premoult.classList.toggle("on", sp.premoult);
@@ -370,7 +372,7 @@ async function openDiary(root, hass, sp) {
   const field = (label, input) => el("label", {}, el("span", { className: "muted", textContent: label }), input);
   const foodField = field("Futtertier", food);
   const skinField = field("Fresshaut (FH)", skin);
-  const fit = () => { foodField.hidden = !kind.value === "feeding" || kind.value === "refused"; skinField.hidden = kind.value !== "moult"; };
+  const fit = () => { foodField.hidden = kind.value !== "feeding"; skinField.hidden = kind.value !== "moult"; };
   kind.onchange = fit;
   fit();
 
@@ -443,6 +445,10 @@ class SpiderOverviewCard extends SpiderBase {
   async _show(list) {
     if (!list.length) return this._missing(list);
     this._hass.callWS({ type: "spinnen_pilot/stock" }).then((s) => { this._stock.textContent = s.text && `🪰 ${s.text}`; this._stock.hidden = !s.text; }, () => {});
+    this._hass.callWS({ type: "spinnen_pilot/holiday" }).then((h) => {
+      this._away.hidden = !["active", "over"].includes(h.phase);
+      this._away.textContent = h.phase === "over" ? "🧳 Urlaub vorbei. Wurde nach Plan gefüttert?" : `🧳 Urlaub bis ${h.to ? longDay(h.to) : ""}: Es wird nicht nach dem Füttern gefragt.`;
+    }, () => {});
     const sig = JSON.stringify(list.map((s) => [s.name, s.look, s.empty]));
     if (this._built !== sig) this._build(list, sig);
     const due = list.filter(isDue);
@@ -460,6 +466,7 @@ class SpiderOverviewCard extends SpiderBase {
       t.badge.textContent = STATE[s.state];
       t.vals.textContent = `${num(s.temp)} °C · ${num(s.hum, 0)} %`;
       t.food.textContent = s.empty ? "Kein Tier eingezogen" : s.warnings[0] || (s.premoult ? "Häutung: nicht füttern" : s.premoult_hint ? "2× verweigert: Häutung möglich" : s.next_feeding ? (dayDiff(toDate(s.next_feeding)) < 0 ? "Futter überfällig" : `Futter ${relative(s.next_feeding)}`) : "Futter noch nicht eingetragen");
+      if (s.breeding) t.food.textContent += ` · 🥚 ${s.breeding.todo || STEP[s.breeding.step]}`;
     }
   }
 
@@ -468,6 +475,7 @@ class SpiderOverviewCard extends SpiderBase {
     this._tiles = new Map();
     this._head = el("div", { className: "muted", style: "margin-bottom:12px" });
     this._stock = el("div", { className: "low", hidden: true });
+    this._away = el("button", { hidden: true, style: "display:block;width:100%;text-align:left;margin-bottom:12px", onclick: () => go("urlaub") });
     const grid = el("div", { className: "grid" });
     for (const s of list) {
       const pic = el("div", { className: "pic", style: s.empty ? "visibility:hidden" : "" });
@@ -480,15 +488,13 @@ class SpiderOverviewCard extends SpiderBase {
     this.shadowRoot.replaceChildren(el("style", { textContent: `${STYLE}
       .grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(270px,1fr));gap:12px}
       .tile{display:grid;grid-template-columns:104px 1fr;gap:12px;align-items:center;text-align:left;border-radius:14px;padding:12px}
-      .name{font-weight:600;font-size:16px}.vals{font-size:15px;margin:2px 0}.small{font-size:13px;margin-bottom:6px}.info{min-width:0;overflow-wrap:anywhere}.low{margin-bottom:12px;font-weight:600;color:var(--error-color,#b3261e)}.low[hidden]{display:none}` }),
-    el("ha-card", {}, el("div", { className: "pad" }, el("h3", { textContent: "Meine Spinnen" }), this._head, this._stock,
+      .name{font-weight:600;font-size:16px}.vals{font-size:15px;margin:2px 0}.small{font-size:13px;margin-bottom:6px}.info{min-width:0;overflow-wrap:anywhere}.low{margin-bottom:12px;font-weight:600;color:var(--error-color,#b3261e)}[hidden]{display:none!important}` }),
+    el("ha-card", {}, el("div", { className: "pad" }, el("h3", { textContent: "Meine Spinnen" }), this._head, this._away, this._stock,
       el("button", { textContent: "🪰 Gefüttert?", style: "margin-bottom:12px", onclick: () => openFeeding(this.shadowRoot, this._hass, {}) }), grid)));
   }
 
   _open(s) {
-    const base = location.pathname.split("/")[1];
-    history.pushState(null, "", `/${base === "spinnen-pilot" ? base : "spinnen-pilot"}/${viewPath(s)}`);
-    window.dispatchEvent(new CustomEvent("location-changed", { detail: { replace: false } }));
+    go(viewPath(s));
   }
 }
 
@@ -777,6 +783,244 @@ class SpiderStockCard extends SpiderBase {
   }
 }
 
+// ------------------------------------------------------------------ Urlaub und Zucht: gemeinsame Teile
+const FORM_STYLE = `
+  form{display:grid;grid-template-columns:repeat(auto-fit,minmax(200px,1fr));gap:12px;margin-top:12px;align-items:end}label{display:grid;gap:4px}
+  input,select,textarea{font:inherit;font-size:16px;min-width:0;width:100%;min-height:44px;box-sizing:border-box;padding:8px;border-radius:10px;border:1px solid var(--divider-color,#ccc);background:var(--primary-background-color,#fff);color:inherit}
+  .btns{display:flex;flex-wrap:wrap;gap:8px;margin-top:12px}.btns button{min-height:44px;border-radius:22px}.wide{grid-column:1/-1}
+  .low{color:var(--error-color,#b3261e);font-weight:600}.todo{font-weight:600;margin-top:4px}.box{padding:12px 0;border-bottom:1px solid var(--divider-color,#ddd);overflow-wrap:anywhere}
+  h4{margin:18px 0 4px;font-size:15px}[hidden]{display:none!important}`;
+const labeled = (label, input, className = "") => el("label", { className }, el("span", { className: "muted", textContent: label }), input);
+const localDay = (d = new Date()) => d.toLocaleDateString("sv");
+const longDay = (iso) => toDate(iso).toLocaleDateString("de", { day: "numeric", month: "long" });
+const go = (page) => {
+  history.pushState(null, "", `/spinnen-pilot/${page}`);
+  window.dispatchEvent(new CustomEvent("location-changed", { detail: { replace: false } }));
+};
+
+// Grundgerüst: _draw(list) füllt $.body neu, ein offenes Formular in $.form bleibt dabei stehen.
+class SpiderPlanner extends SpiderBase {
+  getGridOptions() { return { columns: "full", rows: "auto" }; }
+
+  async _show(list) {
+    this._list = list;
+    if (!this._built) {
+      this._built = true;
+      const $ = (this._$ = { body: el("div"), form: el("div"), note: el("div", { role: "status", style: "margin-top:12px" }) });
+      this.shadowRoot.replaceChildren(el("style", { textContent: STYLE + FORM_STYLE }), el("ha-card", {}, el("div", { className: "pad" }, el("h3", { textContent: this._title }), $.note, $.body, $.form)));
+    }
+    await this._draw();
+  }
+
+  _say(text, bad = false) { this._$.note.className = bad ? "low" : ""; this._$.note.textContent = text; }
+
+  async _do(run, done = "") {
+    if (this._busy) return false;
+    this._busy = true;
+    this._say("");
+    try {
+      const text = await run();
+      this._say(typeof text === "string" ? text : done);
+      return true;
+    } catch (e) {
+      this._say(`Nicht gespeichert: ${errorText(e)}`, true);
+      return false;
+    } finally {
+      this._busy = false;
+      changed();
+    }
+  }
+
+  // Formular öffnen; submit gibt false zurück, wenn es offen bleiben soll
+  _open(fields, label, submit) {
+    const form = el("form", { onsubmit: async (ev) => { ev.preventDefault(); if (await submit() !== false) this._close(); } }, ...fields,
+      el("div", { className: "btns wide" }, el("button", { type: "submit", className: "on", textContent: label }), el("button", { type: "button", textContent: "Abbrechen", onclick: () => this._close() })));
+    this._$.form.replaceChildren(form);
+    this._$.body.hidden = true;
+    form.querySelector("input,select").focus();
+  }
+
+  _close() { this._$.form.replaceChildren(); this._$.body.hidden = false; }
+
+  _name(id) { return shortName(this._list.find((s) => s.entry_id === id)?.name || "?"); }
+}
+
+// ------------------------------------------------------------------ Urlaub
+const NEXT_TEXT = { cocoon: "Kokon möglich", hatch: "Jungtiere können schlüpfen", split: "Jungtiere einzeln setzen" };
+
+class SpiderHolidayCard extends SpiderPlanner {
+  _title = "Urlaub";
+
+  async _draw() {
+    let h, stock;
+    try { [h, stock] = await Promise.all(["holiday", "stock"].map((t) => this._hass.callWS({ type: `spinnen_pilot/${t}` }))); } catch { return; }
+    const button = (textContent, onclick, className = "") => el("button", { textContent, onclick, className });
+    const finish = (fed) => this._do(async () => {
+      const { count } = await this._hass.callWS({ type: "spinnen_pilot/holiday_finish", fed });
+      return fed ? `Urlaub beendet, ${count} ${count === 1 ? "Fütterung" : "Fütterungen"} eingetragen.` : "Urlaub beendet.";
+    });
+    if (h.phase === "none") {
+      this._$.body.replaceChildren(el("div", { className: "muted", textContent: "Erstellt eine Liste für deine Vertretung: wer wann Futter bekommt und wann gesprüht wird. Solange du weg bist, fragt die App nicht nach dem Füttern. Klima-Warnungen kommen weiter." }),
+        el("div", { className: "btns" }, button("🧳 Urlaub planen", () => this._edit(h), "on")));
+      return;
+    }
+    const kids = [], span = `${longDay(h.from)} bis ${longDay(h.to)}`;
+    kids.push(el("div", { style: "font-weight:600", textContent: { planned: `Geplant: ${span}`, active: `Läuft: ${span}`, over: `Vorbei: ${span}` }[h.phase] }));
+    if (h.phase !== "planned") {
+      const ask = this._ending || h.phase === "over";
+      if (ask && h.missing) {
+        kids.push(el("div", { style: "margin-top:8px", textContent: `Bis heute ${h.missing === 1 ? "war 1 Fütterung" : `waren ${h.missing} Fütterungen`} geplant, die noch nicht im Tagebuch ${h.missing === 1 ? "steht" : "stehen"}. Wurde nach Plan gefüttert?` }),
+          el("div", { className: "btns" }, button("Ja, alle eintragen", () => finish(true), "on"), button("Nein, nichts eintragen", () => finish(false))));
+      } else if (ask) kids.push(el("div", { className: "btns" }, button("Urlaub abschließen", () => finish(false), "on")));
+    }
+    if (h.phase !== "over") {
+      if (h.unknown.length) kids.push(el("div", { className: "low", style: "margin-top:8px", textContent: `Nicht im Plan: ${h.unknown.map((k) => this._name(k)).join(", ")}. Dort fehlt die letzte Fütterung im Tagebuch.` }));
+      if (stock.days != null && stock.days < 120 && stock.days <= dayDiff(toDate(h.to))) kids.push(el("div", { className: "low", style: "margin-top:8px", textContent: stock.days ? `Das Futter reicht nur noch etwa ${stock.days} ${stock.days === 1 ? "Tag" : "Tage"}, also nicht bis zum Ende.` : stock.text }));
+      const text = this._text(h, stock);
+      const secure = window.spinnenShare || navigator.share;
+      kids.push(el("div", { style: "white-space:pre-line;margin:12px 0;padding:12px;border-radius:12px;background:var(--secondary-background-color,#eee);overflow-wrap:anywhere", textContent: text }),
+        el("div", { className: "btns" }, button(secure ? "Liste senden" : "Liste kopieren", () => this._share(text), "on"), button("Ändern", () => this._edit(h)),
+          h.phase === "planned" ? button("Löschen", (ev) => { const b = ev.currentTarget; if (b.dataset.sure) finish(false); else { b.dataset.sure = 1; b.textContent = "Wirklich löschen?"; } })
+            : this._ending ? null : button("Urlaub beenden", () => { this._ending = true; this._draw(); })));
+    }
+    if (h.phase === "planned") this._ending = false;
+    this._$.body.replaceChildren(...kids);
+  }
+
+  _text(h, stock) {
+    const names = (keys) => keys.map((k) => this._name(k)).join(", ");
+    const day = (iso) => toDate(iso).toLocaleDateString("de", { weekday: "short", day: "numeric", month: "numeric" });
+    const food = stock.items.filter((i) => !i.over && i.left !== 0).map((i) => (i.per > 1 ? `${i.food} (${i.per} pro Spinne)` : i.food)).join(", ");
+    return [`Spinnen-Plan ${day(h.from)} bis ${day(h.to)}`, food && `Futter: ${food}`,
+      ...h.days.map((d) => [`\n${day(d.date)}`, d.feed.length && `  🪰 Füttern: ${names(d.feed)}`, d.spray && "  💧 Besprühen: alle Terrarien mit Spinne", ...d.breed.map((b) => `  🥚 ${this._name(b.key)}: ab jetzt ${NEXT_TEXT[b.next]}`)].filter(Boolean).join("\n")),
+      !h.days.length && "\nNichts zu tun.", h.rest.length && `\nNicht füttern (Häutungsruhe): ${names(h.rest)}`, h.unknown.length && `\nFütterung bitte absprechen: ${names(h.unknown)}`,
+      "\nSitzt eine Spinne im Gespinst, nicht stören.", h.note && `\n${h.note}`].filter(Boolean).join("\n");
+  }
+
+  async _share(text) {
+    try {
+      if (window.spinnenShare) { await window.spinnenShare(text); return; }
+      if (navigator.share) { await navigator.share({ text }); return; }
+    } catch (e) { if (e?.name === "AbortError") return; }
+    const box = el("textarea", { value: text, style: "position:fixed;opacity:0" }); // geht auch ohne https
+    this.shadowRoot.append(box);
+    box.select();
+    const ok = document.execCommand("copy");
+    box.remove();
+    this._say(ok ? "Liste kopiert. Jetzt in eine Nachricht einfügen." : "Kopieren ging nicht. Bitte den Text von Hand markieren.", !ok);
+  }
+
+  _edit(h) {
+    const soon = (n) => { const d = new Date(); d.setDate(d.getDate() + n); return localDay(d); };
+    const known = h.phase !== "none";
+    const from = el("input", { type: "date", required: true, value: known ? h.from : soon(1) });
+    const to = el("input", { type: "date", required: true, value: known ? h.to : soon(8), min: localDay() });
+    const spray = el("input", { type: "number", required: true, min: 0, max: 14, step: 1, inputMode: "numeric", value: known ? h.spray : h.spray_usual || 2 });
+    const note = el("textarea", { rows: 3, maxLength: 1000, value: h.note || "", placeholder: "z. B. Futter steht im Regal, bei Fragen anrufen" });
+    this._open([labeled("Erster Tag ohne dich", from), labeled("Letzter Tag ohne dich", to),
+      labeled(h.spray_usual ? `Besprühen alle … Tage (sonst etwa ${every(h.spray_usual)}, 0 = nie)` : "Besprühen alle … Tage (0 = nie)", spray), labeled("Notiz für die Vertretung", note, "wide")],
+    known ? "Speichern" : "Plan erstellen", () => {
+      if (to.value < from.value) { this._say("Der letzte Tag liegt vor dem ersten.", true); return false; }
+      return this._do(() => this._hass.callWS({ type: "spinnen_pilot/holiday_set", from: from.value, to: to.value, spray: Number(spray.value), note: note.value }), "Gespeichert.");
+    });
+  }
+}
+
+// ------------------------------------------------------------------ Zucht
+const STEP = { mating: "Verpaart", cocoon: "Kokon", hatch: "Jungtiere geschlüpft", split: "Jungtiere vereinzelt" };
+const STEP_BUTTON = { cocoon: "🥚 Kokon ist da", hatch: "🐣 Jungtiere geschlüpft", split: "🫙 Jungtiere vereinzelt" };
+const origin = (s) => shortName(s.name).replace(/^[\d.]+\s*/, "").trim();
+
+class SpiderBreedingCard extends SpiderPlanner {
+  _title = "Zucht";
+
+  _draw() {
+    const animals = this._list.filter((s) => !s.empty);
+    const running = animals.filter((s) => s.breeding);
+    const button = (textContent, onclick, className = "") => el("button", { textContent, onclick, className });
+    const kids = running.map((s) => {
+      const b = s.breeding;
+      const line = { mating: b.text && `mit ${b.text}`, hatch: b.text }[b.step];
+      return el("div", { className: "box" }, el("div", { style: "font-weight:600", textContent: shortName(s.name) }),
+        el("div", { textContent: [STEP[b.step], line, relative(b.since)].filter(Boolean).join(" · ") }),
+        b.step !== "mating" && b.partner ? el("div", { className: "muted", textContent: `Vater: ${b.partner}` }) : null,
+        b.step === "cocoon" && !b.mated ? el("div", { className: "muted", textContent: "Keine Paarung eingetragen. War das Weibchen nie bei einem Männchen, ist der Kokon unbefruchtet." }) : null,
+        b.next ? el("div", { className: "muted", textContent: `Nächster Schritt: ${{ cocoon: "Kokon", hatch: "Schlupf", split: "Vereinzeln" }[b.next]}, etwa ${longDay(b.from)} bis ${longDay(b.to)}` })
+          : el("div", { className: "muted", textContent: "Ein weiterer Kokon ist auch ohne neue Paarung möglich." }),
+        b.todo ? el("div", { className: "todo", textContent: b.todo }) : null,
+        el("div", { className: "btns" }, ...[b.next || "cocoon"].map((k) => button(STEP_BUTTON[k], () => this._step(s, k), "on")), b.next && b.step === "hatch" ? button(STEP_BUTTON.cocoon, () => this._step(s, "cocoon")) : null,
+          button("Zucht beenden", (ev) => { const x = ev.currentTarget; if (x.dataset.sure) this._log(s, "breed_end", "", localDay(), `${shortName(s.name)}: Zucht beendet.`); else { x.dataset.sure = 1; x.textContent = "Wirklich beenden?"; } })));
+    });
+    if (!running.length) kids.push(el("div", { className: "muted", textContent: "Noch keine Verpaarung eingetragen. Danach zeigt der Planer, wann Kokon und Schlupf ungefähr zu erwarten sind, und erinnert an die nächsten Schritte." }));
+    const adult = animals.filter((s) => s.stage === "adult"), young = animals.filter((s) => s.stage !== "adult");
+    const mature = (s) => `${shortName(s.name)}${SEX[s.sex] ? `, ${SEX[s.sex]}` : ""}${s.last_moult ? `, letzte Häutung ${relative(s.last_moult)}` : ""}`;
+    kids.push(el("div", { className: "btns" }, button("❤️ Verpaarung eintragen", () => this._pair(animals), running.length ? "" : "on"), young.length ? button("✨ Reifehäutung eintragen", () => this._mature(young)) : null),
+      el("h4", { textContent: "Ausgewachsen" }), el("div", { className: "muted", textContent: adult.length ? adult.map(mature).join(" · ") : "Noch keine Spinne ist als Adult eingetragen." }),
+      el("h4", { textContent: "Beim Verpaaren" }), el("div", { className: "muted", textContent: "Das Weibchen vorher gut füttern, dabeibleiben und das Männchen gleich danach wieder herausnehmen. Sonst wird es leicht gefressen. Alle Zeiten sind grobe Werte, Wärme beschleunigt." }));
+    this._$.body.replaceChildren(...kids);
+  }
+
+  // Eintrag im Tagebuch; vergangene Tage zählen ab Mittag
+  _log(s, kind, text, day, done) {
+    return this._do(async () => {
+      const msg = { type: "spinnen_pilot/log_add", entry_id: s.entry_id, kind, text };
+      if (day !== localDay()) msg.ts = new Date(`${day}T12:00:00`).toISOString().replace("Z", "+00:00");
+      await this._hass.callWS(msg);
+    }, done);
+  }
+
+  _day(min) { return el("input", { type: "date", required: true, value: localDay(), max: localDay(), min: min || "" }); }
+
+  _step(s, kind) {
+    const day = this._day(s.breeding.since);
+    const count = el("input", { type: "number", min: 1, max: 1000, step: 1, inputMode: "numeric", placeholder: "wenn bekannt" });
+    this._open([labeled(`${shortName(s.name)}: ${STEP[kind]} am`, day), ...(kind === "cocoon" ? [] : [labeled("Anzahl Jungtiere", count)])], "Eintragen",
+      () => this._log(s, kind, count.value ? `${count.value} Jungtiere` : "", day.value, `${shortName(s.name)}: „${STEP[kind]}“ eingetragen.`));
+  }
+
+  _pair(animals) {
+    const options = (list) => list.map((s) => el("option", { value: s.entry_id, textContent: shortName(s.name) }));
+    const females = animals.filter((s) => s.sex !== "male"), males = animals.filter((s) => s.sex !== "female");
+    const she = el("select", { required: true }, ...options(females));
+    const he = el("select", {}, ...options(males), el("option", { value: "", textContent: "Anderes Männchen" }));
+    const other = el("input", { type: "text", maxLength: 100, placeholder: "z. B. von einem Züchter, Bahama" });
+    const otherField = labeled("Welches?", other);
+    const hints = el("div", { className: "wide low", role: "status" });
+    const day = this._day();
+    const check = () => {
+      const f = females.find((s) => s.entry_id === she.value), m = males.find((s) => s.entry_id === he.value);
+      otherField.hidden = Boolean(m);
+      const out = [];
+      for (const s of [f, m]) if (s && s.stage !== "adult") out.push(`${shortName(s.name)} ist nicht als Adult eingetragen.`);
+      if (f && isDue(f)) out.push(`${shortName(f.name)} hat Futter fällig: vorher füttern.`);
+      if (f && m && f.species !== m.species) out.push(`Verschiedene Arten: ${f.species} und ${m.species}.`);
+      else if (f && m && origin(f) && origin(m) && origin(f).toLowerCase() !== origin(m).toLowerCase()) out.push(`Verschiedene Herkunft: ${origin(f)} und ${origin(m)}. Die Jungtiere wären Mischlinge.`);
+      if (f && f === m) out.push("Bitte zwei verschiedene Spinnen wählen.");
+      hints.replaceChildren(...out.map((t) => el("div", { textContent: `⚠ ${t}` })));
+    };
+    // passendes Paar vorschlagen: gleiche Herkunft, sonst das erste
+    const match = females.map((f) => [f, males.find((m) => m !== f && origin(m) && origin(m).toLowerCase() === origin(f).toLowerCase())]).find(([, m]) => m);
+    if (match) { she.value = match[0].entry_id; he.value = match[1].entry_id; }
+    she.onchange = he.onchange = check;
+    check();
+    this._open([labeled("Weibchen", she), labeled("Männchen", he), otherField, labeled("Verpaart am", day), hints], "Eintragen", () => {
+      if (!she.value || she.value === he.value) return false;
+      const f = females.find((s) => s.entry_id === she.value), m = males.find((s) => s.entry_id === he.value);
+      return this._log(f, "mating", m ? shortName(m.name) : other.value.trim() || "anderem Männchen", day.value, `${shortName(f.name)}: Verpaarung eingetragen.`);
+    });
+  }
+
+  _mature(young) {
+    const who = el("select", {}, ...young.map((s) => el("option", { value: s.entry_id, textContent: shortName(s.name) })));
+    const day = this._day();
+    this._open([labeled("Spinne", who), labeled("Reifehäutung am", day), el("div", { className: "wide muted", textContent: "Trägt die Häutung ins Tagebuch ein und stellt das Alter auf Adult." })], "Eintragen", async () => {
+      const s = young.find((x) => x.entry_id === who.value);
+      if (!await this._log(s, "moult", "Reifehäutung", day.value, "")) return false;
+      return this._do(() => this._hass.callWS({ type: "spinnen_pilot/stage", entry_id: s.entry_id, stage: "adult" }), `${shortName(s.name)}: jetzt Adult.`);
+    });
+  }
+}
+
 // ------------------------------------------------------------------ Letzte Einträge
 class SpiderLogCard extends SpiderBase {
   async _show(list) {
@@ -841,6 +1085,7 @@ class SpiderStrategy extends HTMLElement {
             ] },
           ],
         })),
+        ...[["Zucht", "breeding"], ["Urlaub", "holiday"]].map(([title, card]) => ({ type: "sections", title, path: title.toLowerCase(), max_columns: 3, sections: [{ type: "grid", column_span: 3, cards: [{ type: `custom:spinnen-pilot-${card}-card`, ...full }] }] })),
         { type: "sections", title: "Einstellungen", path: "einstellungen", max_columns: 3, sections: [{ type: "grid", column_span: 3, cards: [{ type: "custom:spinnen-pilot-age-card", ...full }, { type: "custom:spinnen-pilot-stock-card", ...full }] }] },
       ],
     };
@@ -855,6 +1100,8 @@ define("spinnen-pilot-log-card", SpiderLogCard);
 define("spinnen-pilot-feeding-card", SpiderFeedingCard);
 define("spinnen-pilot-age-card", SpiderAgeCard);
 define("spinnen-pilot-stock-card", SpiderStockCard);
+define("spinnen-pilot-holiday-card", SpiderHolidayCard);
+define("spinnen-pilot-breeding-card", SpiderBreedingCard);
 define("ll-strategy-dashboard-spinnen-pilot", SpiderStrategy);
 
 window.customCards = window.customCards || [];
@@ -864,5 +1111,7 @@ window.customCards.push(
   { type: "spinnen-pilot-feeding-card", name: "Gefüttert?", description: "Fütterung für mehrere Spinnen auf einmal eintragen." },
   { type: "spinnen-pilot-age-card", name: "Alter der Spinnen", description: "Alter und Fütterungsabstand." },
   { type: "spinnen-pilot-stock-card", name: "Futtervorrat", description: "Was ist da und wie lange reicht es?" },
+  { type: "spinnen-pilot-holiday-card", name: "Spinnen-Urlaub", description: "Liste für die Vertretung." },
+  { type: "spinnen-pilot-breeding-card", name: "Spinnen-Zucht", description: "Verpaarung, Kokon und Schlupf." },
   { type: "spinnen-pilot-log-card", name: "Spinnen-Tagebuch", description: "Letzte Einträge einer Spinne." },
 );

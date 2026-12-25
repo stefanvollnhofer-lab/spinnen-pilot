@@ -1,6 +1,6 @@
 # Spinnen-Pilot
 
-> **Version 1.3:** Futtervorrat, Hinweis auf eine Häutung, Reiter „Einstellungen“, Antworten direkt aus Handymeldungen.
+> **Version 1.4:** Urlaubsplan für die Vertretung und Zuchtplaner.
 
 Home-Assistant-Integration für Springspinnen: Klima, Fütterung, Häutung und Tagebuch je Terrarium.
 
@@ -14,13 +14,15 @@ Das unveränderte Original liegt in `original/`.
 - **Abstand nach Alter:** Spiderling 2, Jungtier 4, Subadult 5, Adult 6 Tage. Das Alter stellst du im Reiter „Einstellungen“ ein, sonst wird es aus der Fresshaut geschätzt. In den Einstellungen der Integration geht auch ein fester Abstand.
 - **Häutung:** „Häutungsruhe“ stoppt die Futter-Erinnerung. Nach der Häutung gibt es einige Tage Wartezeit; die Fresshaut zählt mit. Verweigert eine Spinne zweimal nacheinander, wird Häutungsruhe vorgeschlagen. Die Karte zeigt die Tage zwischen den letzten Häutungen.
 - **Futtervorrat:** Stückzahl, Portion und Haltbarkeit eintragen. Eingetragene Fütterungen werden abgezogen; ab 5 Tagen Rest erscheint ein Hinweis. Ein Zuchtansatz geht ohne Stückzahl, er reicht bis zum Ablauf.
+- **Urlaub:** Zeitraum eingeben und eine Liste für die Vertretung bekommen: wer wann Futter bekommt und wann gesprüht wird. Solange wird nicht nach dem Füttern gefragt, Klima-Warnungen kommen weiter. Danach lassen sich die geplanten Fütterungen auf einmal eintragen.
+- **Zucht:** Reifehäutung, Verpaarung, Kokon, Schlupf und Vereinzeln. Der Planer zeigt, wann der nächste Schritt ungefähr ansteht, und erinnert daran. Alles steht im Tagebuch des Weibchens; ein falscher Eintrag wird dort gelöscht.
 - **Tagebuch:** auch nachträglich mit Datum, Einträge lassen sich löschen.
 - **Farben:** Männchen schwarz-weiß, Weibchen wie bei ihrer Lokalform üblich (erkannt am Namen: Bahama, Andros, Soroa, Nord Florida, Apalachicola, Bahoruco). In den Einstellungen lässt sich auch eine feste Farbe wählen.
 - **Pflege:** Reinigung, Substratkontrolle und Kokon im Tagebuch.
 - **Leer:** Ein Terrarium ohne Tier misst weiter, warnt und erinnert aber nicht.
 - **Eigenes Display:** `GET`/`POST /api/spinnen_pilot/display` (mit HA-Token) liefert den Stand je Terrarium und nimmt Einträge an.
-- **Eigene Handy-App:** `GET /api/spinnen_pilot/app` liefert Fälliges, zu trockene Terrarien (nach einer Stunde) und den Vorratshinweis. `POST` nimmt `{"kind": "feeding" | "skipped" | "spray", "places": ["1.1"]}` an; Futter oder Grund lassen sich danach unter „Gefüttert?“ nachtragen.
-- **Seite „Spinnen“** im Menü mit Übersicht, einem Reiter je Spinne und „Einstellungen“.
+- **Eigene Handy-App:** `GET /api/spinnen_pilot/app` liefert Fälliges, zu trockene Terrarien (nach einer Stunde) den Vorratshinweis und offene Zuchtschritte (`breed`). `POST` nimmt `{"kind": "feeding" | "skipped" | "spray", "places": ["1.1"]}` an; Futter oder Grund lassen sich danach unter „Gefüttert?“ nachtragen.
+- **Seite „Spinnen“** im Menü mit Übersicht, einem Reiter je Spinne, „Zucht“, „Urlaub“ und „Einstellungen“.
 
 Es schaltet keine Geräte. Handymeldungen gibt es nur, wenn in den Einstellungen der Spinne ein Handy ausgewählt ist.
 
@@ -34,6 +36,17 @@ Die Pflegeanleitungen sind sich nicht einig, die Werte sind ein Mittelweg. Wicht
 | [PetSmart](https://www.petsmart.com/learning-center/reptile-care/regal-jumping-spider-care-guide) | 5–7 Tage, ohne Unterschied nach Alter | | |
 
 „Subadult“ hat keine eigene Quelle und liegt zwischen Jungtier und Adult. Auch die Zuordnung der Fresshaut (bis 3 Spiderling, 4–6 Jungtier, ab 7 Subadult) ist nur eine grobe Regel.
+
+### Woher die Zuchtzeiten kommen
+Es gibt nur grobe Angaben, deshalb zeigt der Planer Zeitfenster und keine festen Tage.
+
+| Schritt | Fenster im Planer | Grundlage |
+|---|---|---|
+| Paarung bis Kokon | 2–6 Wochen | „wenige Wochen“ ([Exotics Source](https://exoticssource.com/blogs/exotic-topics/regal-jumping-spider-care-sheet)) |
+| Kokon bis Schlupf | 3–6 Wochen | 2–3 Wochen bei Exotics Source, 1–4 Wochen bis 2 Monate bei [Haltern im Forum](https://www.tarantulaforum.com/threads/phidippus-regius-egg-sac-now-x-3.16502) |
+| Schlupf bis Vereinzeln | 1–2 Wochen | geschätzt; dass vereinzelt werden muss, steht bei Exotics Source |
+
+Als Schlupf zählt, wenn die Jungtiere den Kokon verlassen, nicht das Schlüpfen im Inneren.
 
 ## Installieren oder aktualisieren
 **Über HACS:** Menü oben rechts → „Benutzerdefinierte Repositories“ → `https://github.com/stefanvollnhofer-lab/spinnen-pilot`, Typ „Integration“ → herunterladen → Home Assistant neu starten.

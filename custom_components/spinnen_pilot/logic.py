@@ -12,6 +12,7 @@ from datetime import date, datetime, timedelta
 from typing import Any
 
 DOMAIN = "spinnen_pilot"
+HOLIDAY = f"{DOMAIN}_holiday"  # Ablage in hass.data
 
 KINDS = {
     "feeding": "Gefüttert",
@@ -20,7 +21,11 @@ KINDS = {
     "spray": "Besprüht",
     "moult": "Gehäutet",
     "premoult": "Häutungsruhe",
+    "mating": "Verpaart",
     "cocoon": "Kokon",
+    "hatch": "Geschlüpft",
+    "split": "Vereinzelt",
+    "breed_end": "Zucht beendet",
     "cleaning": "Gereinigt",
     "substrate": "Substrat geprüft",
     "note": "Notiz",
@@ -182,7 +187,7 @@ def next_feeding(entries: list[dict], cfg: dict[str, Any]) -> date | None:
 
 def premoult_hint(entries: list[dict], cfg: dict[str, Any]) -> bool:
     """Zweimal hintereinander verweigert: Häutungsruhe vorschlagen. Fressen, Häutung oder Häutungsruhe zählen neu."""
-    if opt(cfg, "empty"):
+    if opt(cfg, "empty") or (last(entries, *BREED) or {}).get("kind") == "cocoon":  # bewacht ihren Kokon und frisst oft nicht
         return False
     count = 0
     for e in reversed(entries):
@@ -213,6 +218,101 @@ def answered(entries: list[dict], kind: str, now: datetime) -> bool:
         return bool(ts and now - ts < timedelta(minutes=30))
     ts = last_ts(entries, *(("feeding",) if kind == "feeding" else ("feeding", "refused", "skipped")))
     return bool(ts and ts.date() >= now.date())
+
+
+# ---------------------------------------------------------------- Zucht
+# Alles steht im Tagebuch des Weibchens. Zeitfenster in Tagen nach dem jeweiligen Eintrag. Grobe Werte, Quellen: README.md
+BREED = {"mating": (14, 42), "cocoon": (21, 42), "hatch": (7, 14), "split": None, "breed_end": None}
+BREED_NEXT = {"mating": "cocoon", "cocoon": "hatch", "hatch": "split"}
+FLIES_BEFORE = 14  # so lange vor dem Schlupf Fruchtfliegen ansetzen
+
+
+def breeding(entries: list[dict], today: date) -> dict[str, Any] | None:
+    """Stand der Zucht: letzter Schritt, nächster Schritt mit Zeitfenster und was jetzt zu tun ist."""
+    e = last(entries, *BREED)
+    if e is None or e["kind"] == "breed_end":
+        return None
+    kind, since = e["kind"], parse_ts(e["ts"]).date()
+    pair = last(entries, "mating")
+    out: dict[str, Any] = {"step": kind, "since": since.isoformat(), "text": e["text"], "mated": bool(pair),
+                           "partner": pair["text"] if pair else "", "next": BREED_NEXT.get(kind), "from": None, "to": None, "todo": ""}
+    if BREED[kind] is None:
+        return out
+    start, end = (since + timedelta(days=d) for d in BREED[kind])
+    out.update({"from": start.isoformat(), "to": end.isoformat()})
+    if kind == "mating":
+        if today > end:
+            out["todo"] = "Noch kein Kokon eingetragen. Neu verpaaren oder die Zucht beenden."
+        elif today >= start:
+            out["todo"] = "Ein Kokon ist jetzt möglich. Nur schauen, nicht stören."
+    elif kind == "cocoon":
+        if today > end:
+            out["todo"] = "Noch kein Schlupf eingetragen. Der Kokon ist vielleicht unbefruchtet."
+        elif today >= start:
+            out["todo"] = "Die Jungtiere können jetzt schlüpfen."
+        elif today >= start - timedelta(days=FLIES_BEFORE):
+            out["todo"] = "Kleine Fruchtfliegen und Einzeldosen für die Jungtiere vorbereiten."
+    elif today >= start:
+        out["todo"] = "Die Jungtiere jetzt einzeln setzen, sonst fressen sie sich gegenseitig."
+    return out
+
+
+# ---------------------------------------------------------------- Urlaub
+HOLIDAY_MAX_DAYS = 90
+
+
+def spray_every(all_entries: list[list[dict]], today: date) -> int | None:
+    """Üblicher Abstand zwischen zwei Sprühtagen in den letzten 30 Tagen (Median über alle Spinnen)."""
+    gaps = []
+    for entries in all_entries:
+        days = sorted({d for e in entries if e["kind"] == "spray" and today - (d := parse_ts(e["ts"]).date()) <= timedelta(days=30)})
+        gaps += [(b - a).days for a, b in zip(days, days[1:])]
+    return sorted(gaps)[len(gaps) // 2] if len(gaps) >= 3 else None
+
+
+def holiday_active(plan: dict | None, today: date) -> bool:
+    return bool(plan and date.fromisoformat(plan["from"]) <= today <= date.fromisoformat(plan["to"]))
+
+
+def holiday_days(plan: dict, spiders: list[tuple[str, list[dict], dict]]) -> dict[str, Any]:
+    """Tagesplan für die Vertretung. spiders: (Schlüssel, Tagebuch, Einstellungen).
+
+    Es zählt nur, was bis zum ersten Urlaubstag im Tagebuch steht. So ändert sich der Plan unterwegs nicht mehr.
+    """
+    first, end = date.fromisoformat(plan["from"]), date.fromisoformat(plan["to"])
+    days = {first + timedelta(days=i): {"feed": [], "spray": False, "breed": []} for i in range((end - first).days + 1)}
+    rest, unknown = [], []
+    for key, entries, cfg in spiders:
+        if opt(cfg, "empty"):
+            continue
+        known = [e for e in entries if parse_ts(e["ts"]).date() <= first]
+        due = next_feeding(known, cfg)
+        if in_premoult(known):
+            rest.append(key)
+        elif due is None:
+            unknown.append(key)
+        else:
+            due = max(due, first)
+            while due <= end:
+                days[due]["feed"].append(key)
+                due += timedelta(days=feed_days(known, cfg))
+        breed = breeding(known, first)
+        if breed and breed["from"]:
+            start = max(date.fromisoformat(breed["from"]), first)
+            if start <= end and date.fromisoformat(breed["to"]) >= first:
+                days[start]["breed"].append({"key": key, "next": breed["next"]})
+    if plan.get("spray"):
+        for i, day in enumerate(days.values()):
+            day["spray"] = i % plan["spray"] == 0
+    return {"days": [{"date": d.isoformat(), **v} for d, v in days.items() if v["feed"] or v["spray"] or v["breed"]],
+            "rest": rest, "unknown": unknown}
+
+
+def holiday_missing(plan: dict, key: str, entries: list[dict], cfg: dict[str, Any], today: date) -> list[date]:
+    """Fütterungen laut Plan bis heute, zu denen noch nichts im Tagebuch steht."""
+    have = {parse_ts(e["ts"]).date() for e in entries if e["kind"] in ("feeding", "refused", "skipped")}
+    planned = (date.fromisoformat(d["date"]) for d in holiday_days(plan, [(key, entries, cfg)])["days"] if d["feed"])
+    return [d for d in planned if d <= today and d not in have]
 
 
 # ---------------------------------------------------------------- Futtervorrat

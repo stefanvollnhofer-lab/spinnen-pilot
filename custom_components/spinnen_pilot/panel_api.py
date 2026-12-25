@@ -10,7 +10,7 @@ from homeassistant.components.http.data_validator import RequestDataValidator
 from homeassistant.util import dt as dt_util
 
 from . import logic
-from .logic import DOMAIN, KINDS
+from .logic import DOMAIN, HOLIDAY, KINDS
 
 
 def _place(title: str) -> str:
@@ -82,15 +82,20 @@ class AppView(HomeAssistantView):
     name = f"api:{DOMAIN}:app"
 
     async def get(self, request):
-        """n = Tag der nächsten Fütterung seit 1.1.1970 (0 = nichts geplant), d = schon länger zu trocken."""
+        """n = Tag der nächsten Fütterung seit 1.1.1970 (0 = nichts geplant), d = schon länger zu trocken.
+
+        Im Urlaub ist nichts fällig, dann bleiben die Fragen am Handy aus. Zu trocken wird weiter gemeldet.
+        """
         hass = request.app[KEY_HASS]
+        away = hass.data[HOLIDAY].active
         now = dt_util.now()
         return self.json({
             "places": {_place(rt.entry.title): {
-                "n": rt.next_feeding.toordinal() - 719163 if rt.next_feeding else 0,
+                "n": rt.next_feeding.toordinal() - 719163 if rt.next_feeding and not away else 0,
                 "d": rt.climate.spray_due(now) and not logic.opt(rt.cfg, "empty"),
             } for rt in _runtimes(hass)},
-            "stock": hass.data[DOMAIN].state()["text"],
+            "stock": "" if away else hass.data[DOMAIN].state()["text"],
+            "breed": [] if away else [f"{_place(rt.entry.title)}: {b['todo']}" for rt in _runtimes(hass) if (b := rt.breeding) and b["todo"]],
         })
 
     @RequestDataValidator(vol.Schema({

@@ -13,7 +13,7 @@ from homeassistant.helpers.storage import Store
 from homeassistant.util import dt as dt_util
 
 from . import logic
-from .logic import DOMAIN, KINDS, opt
+from .logic import DOMAIN, HOLIDAY, KINDS, opt
 
 _LOGGER = logging.getLogger(__name__)
 TICK = timedelta(minutes=1)
@@ -33,6 +33,7 @@ class SpiderRuntime:
         self.store: Store = Store(hass, 1, f"{DOMAIN}.{entry.entry_id}")
         self.entries: list[dict] = []
         self.reminded: str | None = None  # Tag der letzten Futter-Erinnerung
+        self.breed_told: str | None = None  # zuletzt gemeldeter Zuchtschritt
         self.climate = logic.Climate(self.cfg)
         self.detector = logic.SprayDetector(float(opt(self.cfg, "spray_rise")))
         self._unsubs: list = []
@@ -43,6 +44,7 @@ class SpiderRuntime:
         if isinstance(saved, dict):
             self.entries = [e for e in saved.get("entries", []) if e.get("kind") in KINDS and logic.parse_ts(e.get("ts"))]
             self.reminded = saved.get("reminded")
+            self.breed_told = saved.get("breed_told")
         watched = [e for e in (self.cfg.get("temp_entity"), self.cfg.get("hum_entity")) if e]
         if watched:
             self._unsubs.append(async_track_state_change_event(self.hass, watched, self._sensor_changed))
@@ -56,7 +58,7 @@ class SpiderRuntime:
         self._unsubs.clear()
 
     async def _save(self) -> None:
-        await self.store.async_save({"entries": self.entries, "reminded": self.reminded})
+        await self.store.async_save({"entries": self.entries, "reminded": self.reminded, "breed_told": self.breed_told})
 
     # ------------------------------------------------------------ Werte
     def _read(self, key: str) -> tuple[float | None, float | None]:
@@ -87,6 +89,10 @@ class SpiderRuntime:
     @property
     def next_feeding(self):
         return logic.next_feeding(self.entries, self.cfg)
+
+    @property
+    def breeding(self) -> dict[str, Any] | None:
+        return None if opt(self.cfg, "empty") else logic.breeding(self.entries, dt_util.now().date())
 
     @property
     def state(self) -> str:
@@ -125,7 +131,13 @@ class SpiderRuntime:
         due = self.next_feeding
         today = now.date()
         at = dt_util.parse_time(str(opt(self.cfg, "remind_at"))) or time(18, 0)
-        if due and due <= today and now.time() >= at and self.reminded != today.isoformat():
+        ask = now.time() >= at and not self.hass.data[HOLIDAY].active  # im Urlaub keine Fragen, Klima-Warnungen schon
+        breed = self.breeding
+        if ask and breed and breed["todo"] and self.breed_told != breed["since"] + breed["todo"]:
+            self.breed_told = breed["since"] + breed["todo"]
+            await self._save()
+            await self._notify(f"🥚 {self.entry.title}", breed["todo"])
+        if ask and due and due <= today and self.reminded != today.isoformat():
             self.reminded = today.isoformat()
             await self._save()
             await self._notify(f"🕷 {self.entry.title}", "Gefüttert? Bitte in der App oder auf der Seite „Spinnen“ eintragen.")
@@ -210,6 +222,7 @@ class SpiderRuntime:
             "moult_gaps": logic.moult_gaps(e),
             "premoult_hint": logic.premoult_hint(e, c),
             "followup": logic.followup(e, dt_util.now()),
+            "breeding": self.breeding,
             "spray_due": self.climate.spray_due(dt_util.now()),
             "last_spray": iso(logic.last_ts(e, "spray")),
             "last_cleaning": iso(logic.last_ts(e, "cleaning")),
