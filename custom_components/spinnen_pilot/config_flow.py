@@ -46,6 +46,7 @@ def _schema(hass: HomeAssistant, cfg: dict[str, Any], with_name: bool) -> vol.Sc
     add("spray_detect", s.BooleanSelector())
     add("spray_rise", _number(3, 40, 1, "%"))
     add("spray_pause_h", _number(0, 24, 0.5, "h"))
+    add("feed_auto", s.BooleanSelector())
     add("feed_days", _number(1, 30, 1, "Tage"))
     add("moult_wait_days", _number(0, 21, 1, "Tage"))
     add("foods", s.TextSelector())

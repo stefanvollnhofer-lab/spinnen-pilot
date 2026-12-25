@@ -25,6 +25,27 @@ class Feeding(unittest.TestCase):
         L.add_entry(e, "refused", T0)
         self.assertEqual(L.next_feeding(e, {}), date(2026, 12, 25))
 
+    def test_not_fed_asks_again_next_day(self):
+        e = []
+        L.add_entry(e, "skipped", T0)
+        self.assertEqual(L.next_feeding(e, {}), date(2026, 12, 25))
+        L.add_entry(e, "feeding", T0 - 2 * D)  # nachgetragen: normaler Abstand gilt wieder
+        self.assertEqual(L.next_feeding(e, {}), date(2026, 12, 26))
+        L.add_entry(e, "feeding", T0 + D)
+        self.assertEqual(L.next_feeding(e, {}), date(2026, 12, 29))
+
+    def test_interval_by_age(self):
+        e = []
+        L.add_entry(e, "feeding", T0)
+        for stage, days in (("spiderling", 2), ("juvenile", 4), ("subadult", 5), ("adult", 6), ("unknown", 9)):
+            self.assertEqual(L.next_feeding(e, {"stage": stage, "feed_days": 9}), T0.date() + days * D)
+        self.assertEqual(L.feed_days(e, {"stage": "adult", "feed_auto": False, "feed_days": 9}), 9)
+        L.add_entry(e, "moult", T0 - 30 * D, data={"instar": 6})
+        self.assertEqual(L.stage(e, {}), "juvenile")
+        self.assertEqual(L.grown(e, {"stage": "spiderling"}), "juvenile")
+        self.assertIsNone(L.grown(e, {"stage": "adult"}))
+        self.assertIsNone(L.grown(e, {}))
+
     def test_moult(self):
         e = []
         L.add_entry(e, "feeding", T0 - 9 * D)

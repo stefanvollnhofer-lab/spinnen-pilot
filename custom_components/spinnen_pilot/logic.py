@@ -16,6 +16,7 @@ DOMAIN = "spinnen_pilot"
 KINDS = {
     "feeding": "Gefüttert",
     "refused": "Futter verweigert",
+    "skipped": "Nicht gefüttert",
     "spray": "Besprüht",
     "moult": "Gehäutet",
     "premoult": "Häutungsruhe",
@@ -38,6 +39,7 @@ DEFAULTS: dict[str, Any] = {
     "spray_detect": True,
     "spray_rise": 8,
     "spray_pause_h": 3,
+    "feed_auto": True,
     "feed_days": 4,
     "moult_wait_days": 3,
     "foods": "Fruchtfliegen, Goldfliegen, Heimchen, Wachsmotten",
@@ -57,6 +59,10 @@ MAX_SPRAY = 400
 FORMS = (("apalachicola", "apalachicola"), ("bah?oru[ck]o", "bahoruco"), ("soroa", "soroa"),
          ("florida", "northFlorida"), ("bahama|andros", "bahama"))
 MAX_OTHER = 3000
+STAGES = ("spiderling", "juvenile", "subadult", "adult")
+# Tage zwischen zwei Fütterungen. Pflegeanleitungen nennen: Spiderling 1–4, Jungtier 4–7, Adult 3–7 Tage.
+# Subadult ist dazwischen geschätzt, dazu gibt es keine eigene Angabe. Quellen: README.md
+FEED_BY_STAGE = {"spiderling": 2, "juvenile": 4, "subadult": 5, "adult": 6}
 
 
 def opt(cfg: dict[str, Any], key: str) -> Any:
@@ -131,15 +137,42 @@ def instar(entries: list[dict]) -> int | None:
     return value
 
 
+def stage_from_instar(n: int | None) -> str:
+    """Grobe Zuordnung. Ausgewachsen lässt sich an der Fresshaut nicht ablesen, das trägt der Halter ein."""
+    if n is None:
+        return "unknown"
+    return "spiderling" if n <= 3 else "juvenile" if n <= 6 else "subadult"
+
+
+def stage(entries: list[dict], cfg: dict[str, Any]) -> str:
+    """Alter: wie eingestellt, sonst aus der Fresshaut."""
+    value = opt(cfg, "stage")
+    return value if value in STAGES else stage_from_instar(instar(entries))
+
+
+def feed_days(entries: list[dict], cfg: dict[str, Any]) -> int:
+    """Abstand nach Alter; ohne bekanntes Alter oder auf Wunsch die feste Zahl aus den Einstellungen."""
+    auto = FEED_BY_STAGE.get(stage(entries, cfg)) if opt(cfg, "feed_auto") else None
+    return auto or int(opt(cfg, "feed_days"))
+
+
+def grown(entries: list[dict], cfg: dict[str, Any]) -> str | None:
+    """Neues Alter, wenn die Spinne laut Fresshaut aus dem eingestellten herausgewachsen ist."""
+    now, by_instar = opt(cfg, "stage"), stage_from_instar(instar(entries))
+    if now in STAGES and by_instar in STAGES and STAGES.index(by_instar) > STAGES.index(now):
+        return by_instar
+    return None
+
+
 def next_feeding(entries: list[dict], cfg: dict[str, Any]) -> date | None:
     """Tag der nächsten Fütterung. None: noch nie eingetragen oder Häutungsruhe."""
     fed = last_ts(entries, "feeding")
-    if fed is None or in_premoult(entries) or opt(cfg, "empty"):
+    missed = last_ts(entries, "refused", "skipped")  # „Gefüttert? Nein“: am nächsten Tag wieder fragen
+    if (fed is None and missed is None) or in_premoult(entries) or opt(cfg, "empty"):
         return None
-    due = fed.date() + timedelta(days=int(opt(cfg, "feed_days")))
-    refused = last_ts(entries, "refused")
-    if refused and refused > fed:
-        due = max(due, refused.date() + timedelta(days=1))
+    due = fed.date() + timedelta(days=feed_days(entries, cfg)) if fed else missed.date()
+    if missed and (fed is None or missed > fed):
+        due = max(due, missed.date() + timedelta(days=1))
     moult = last_ts(entries, "moult")
     if moult:
         due = max(due, moult.date() + timedelta(days=int(opt(cfg, "moult_wait_days"))))

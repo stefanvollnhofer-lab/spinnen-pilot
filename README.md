@@ -1,6 +1,6 @@
 # Spinnen-Pilot
 
-> **Version 1.1:** läuft in Home Assistant 2026.12.3 mit neun Terrarien.
+> **Version 1.2:** „Gefüttert?“ mit Futterauswahl oder Grund, Fütterungsabstand nach Alter.
 
 Home-Assistant-Integration für Springspinnen: Klima, Fütterung, Häutung und Tagebuch je Terrarium.
 
@@ -10,7 +10,8 @@ Das unveränderte Original liegt in `original/`.
 ## Was es macht
 - **Klima:** Warnung nach 15 Minuten außerhalb der Grenzen, „zu feucht“ erst nach 60 Minuten.
 - **Besprühen:** wird am schnellen Anstieg der Feuchte erkannt und eingetragen. Feuchte-Warnungen ruhen danach 3 Stunden, Temperatur-Warnungen nicht.
-- **Fütterung:** Abstand in Tagen je Spinne. Verweigertes Futter: nächster Versuch am Folgetag.
+- **Fütterung:** „Gefüttert?“ für eine oder mehrere Spinnen auf einmal. Ja: Futtertier auswählen. Nein: Grund auswählen, dann wird am nächsten Tag wieder gefragt.
+- **Abstand nach Alter:** Spiderling 2, Jungtier 4, Subadult 5, Adult 6 Tage. Das Alter steht auf der Übersicht, sonst wird es aus der Fresshaut geschätzt. In den Einstellungen geht auch ein fester Abstand.
 - **Häutung:** „Häutungsruhe“ stoppt die Futter-Erinnerung. Nach der Häutung gibt es einige Tage Wartezeit; die Fresshaut zählt mit.
 - **Tagebuch:** auch nachträglich mit Datum, Einträge lassen sich löschen.
 - **Farben:** Männchen schwarz-weiß, Weibchen wie bei ihrer Lokalform üblich (erkannt am Namen: Bahama, Andros, Soroa, Nord Florida, Apalachicola, Bahoruco). In den Einstellungen lässt sich auch eine feste Farbe wählen.
@@ -20,6 +21,17 @@ Das unveränderte Original liegt in `original/`.
 - **Seite „Spinnen“** im Menü mit Übersicht und einem Reiter je Spinne.
 
 Es schaltet keine Geräte. Handymeldungen gibt es nur, wenn in den Einstellungen der Spinne ein Handy ausgewählt ist.
+
+### Woher die Abstände kommen
+Die Pflegeanleitungen sind sich nicht einig, die Werte sind ein Mittelweg. Wichtiger als der Kalender ist der Hinterleib: Ist er dünn, früher füttern; ist er prall, warten.
+
+| Quelle | Spiderling | Jungtier | Adult |
+|---|---|---|---|
+| [The Bio Dude](https://www.thebiodude.com/blogs/arachnid-caresheets/regal-jumping-spider-caresheet-and-bioactive-habitat-maintenance) | 3–4 Tage | 4–7 Tage | 5–7 Tage |
+| [Exotics Source](https://exoticssource.com/blogs/exotic-topics/regal-jumping-spider-care-sheet) | 1–2 Tage | – | 3–4 Tage |
+| [PetSmart](https://www.petsmart.com/learning-center/reptile-care/regal-jumping-spider-care-guide) | 5–7 Tage, ohne Unterschied nach Alter | | |
+
+„Subadult“ hat keine eigene Quelle und liegt zwischen Jungtier und Adult. Auch die Zuordnung der Fresshaut (bis 3 Spiderling, 4–6 Jungtier, ab 7 Subadult) ist nur eine grobe Regel.
 
 ## Installieren oder aktualisieren
 **Über HACS:** Menü oben rechts → „Benutzerdefinierte Repositories“ → `https://github.com/stefanvollnhofer-lab/spinnen-pilot`, Typ „Integration“ → herunterladen → Home Assistant neu starten.

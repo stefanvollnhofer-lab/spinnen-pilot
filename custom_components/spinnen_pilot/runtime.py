@@ -128,7 +128,7 @@ class SpiderRuntime:
         if due and due <= today and now.time() >= at and self.reminded != today.isoformat():
             self.reminded = today.isoformat()
             await self._save()
-            await self._notify(f"🕷 {self.entry.title}", "Fütterung ist fällig.")
+            await self._notify(f"🕷 {self.entry.title}", "Gefüttert? Bitte in der App oder auf der Seite „Spinnen“ eintragen.")
         async_dispatcher_send(self.hass, signal(self.entry.entry_id))
 
     async def _notify(self, title: str, message: str) -> None:
@@ -144,8 +144,16 @@ class SpiderRuntime:
                         entry_id: str | None = None) -> dict:
         entry = logic.add_entry(self.entries, kind, ts or dt_util.now(), text, data, entry_id)
         await self._save()
+        if kind == "moult" and (stage := logic.grown(self.entries, self.cfg)):
+            self.set_stage(stage)
         await self.async_tick()
         return entry
+
+    @callback
+    def set_stage(self, stage: str) -> None:
+        """Alter merken. self.cfg zuerst ändern, dann ist kein Neuladen nötig (siehe _reload)."""
+        self.cfg["stage"] = stage
+        self.hass.config_entries.async_update_entry(self.entry, data=dict(self.cfg))
 
     async def async_log_delete(self, log_id: str) -> bool:
         kept = [e for e in self.entries if e["id"] != log_id]
@@ -170,7 +178,9 @@ class SpiderRuntime:
         return {
             "entry_id": self.entry.entry_id,
             "name": self.entry.title,
-            **{k: opt(c, k) for k in ("species", "sex", "stage", "color", "temp_low", "temp_high", "hum_low", "hum_high", "feed_days")},
+            **{k: opt(c, k) for k in ("species", "sex", "color", "temp_low", "temp_high", "hum_low", "hum_high", "feed_auto")},
+            "stage": logic.stage(e, c),
+            "feed_days": logic.feed_days(e, c),
             "foods": [f.strip() for f in str(opt(c, "foods")).split(",") if f.strip()],
             "temp": self.temp,
             "hum": self.hum,

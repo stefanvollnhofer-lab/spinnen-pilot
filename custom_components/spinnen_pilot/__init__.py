@@ -111,6 +111,22 @@ async def ws_premoult(hass: HomeAssistant, connection: websocket_api.ActiveConne
     connection.send_result(msg["id"])
 
 
+@websocket_api.websocket_command({
+    vol.Required("type"): f"{DOMAIN}/stage",
+    vol.Required("entry_id"): str,
+    vol.Required("stage"): vol.In(["unknown", *logic.STAGES]),
+})
+@websocket_api.async_response
+async def ws_stage(hass: HomeAssistant, connection: websocket_api.ActiveConnection, msg: dict) -> None:
+    """Alter der Spinne ändern; davon hängt der Fütterungsabstand ab."""
+    if (rt := _runtime(hass, msg["entry_id"])) is None:
+        connection.send_error(msg["id"], "not_found", "Spinne nicht gefunden")
+        return
+    rt.set_stage(msg["stage"])
+    await rt.async_tick()
+    connection.send_result(msg["id"])
+
+
 def _version() -> str:
     return json.loads((Path(__file__).parent / "manifest.json").read_text(encoding="utf-8"))["version"]
 
@@ -120,7 +136,7 @@ async def async_setup(hass: HomeAssistant, config: ConfigType) -> bool:
     await hass.http.async_register_static_paths(
         [StaticPathConfig(f"/{DOMAIN}", str(Path(__file__).parent / "frontend"), cache_headers=False)]
     )
-    for command in (ws_list, ws_log, ws_log_add, ws_log_delete, ws_premoult):
+    for command in (ws_list, ws_log, ws_log_add, ws_log_delete, ws_premoult, ws_stage):
         websocket_api.async_register_command(hass, command)
     hass.http.register_view(DisplayView())
     version = await hass.async_add_executor_job(_version)
@@ -143,7 +159,8 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
 
 
 async def _reload(hass: HomeAssistant, entry: ConfigEntry) -> None:
-    await hass.config_entries.async_reload(entry.entry_id)
+    if entry.runtime_data.cfg != dict(entry.data):  # nicht nach set_stage, dort ist alles schon übernommen
+        await hass.config_entries.async_reload(entry.entry_id)
 
 
 async def async_unload_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:

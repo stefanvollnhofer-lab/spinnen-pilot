@@ -7,7 +7,7 @@ ha-card{display:block;background:#fff;border-radius:12px}#cards{display:grid;gri
 import "/custom_components/spinnen_pilot/frontend/spinnen-pilot.js";
 const ago = (d) => new Date(Date.now() - d * 864e5).toISOString().replace("Z", "+00:00");
 const day = (d) => { const x = new Date(Date.now() + d * 864e5); return `${x.getFullYear()}-${String(x.getMonth() + 1).padStart(2, "0")}-${String(x.getDate()).padStart(2, "0")}`; };
-const mk = (id, name, o = {}) => ({ entry_id: id, name, species: "Phidippus regius", sex: "unknown", stage: "unknown", look: "northFlorida", empty: false, foods: ["Fruchtfliegen", "Goldfliegen"], temp: 26.4, hum: 56, state: "ok", warnings: [], premoult: false, paused_until: null, last_fed: ago(2), next_feeding: day(2), last_moult: null, instar: null, last_spray: null, ...o });
+const mk = (id, name, o = {}) => ({ feed_auto: true, feed_days: 4, entry_id: id, name, species: "Phidippus regius", sex: "unknown", stage: "unknown", look: "northFlorida", empty: false, foods: ["Fruchtfliegen", "Goldfliegen"], temp: 26.4, hum: 56, state: "ok", warnings: [], premoult: false, paused_until: null, last_fed: ago(2), next_feeding: day(2), last_moult: null, instar: null, last_spray: null, ...o });
 const spiders = [
   mk("a", "Terrarium 1 Luna", { look: "soroa", stage: "adult", sex: "female" }),
   mk("b", "Terrarium 2 Milo", { look: "bahama", state: "hungry", next_feeding: day(-1) }),
@@ -19,14 +19,17 @@ const logs = {};
 const hass = { language: "de", states: { "sun.sun": { state: location.hash === "#nacht" ? "below_horizon" : "above_horizon" } }, callWS: async (m) => {
   if (m.type.endsWith("/list")) return structuredClone(spiders);
   const l = (logs[m.entry_id] ||= []);
+  if (m.type.endsWith("/stage")) { const s = spiders.find((x) => x.entry_id === m.entry_id); s.stage = m.stage; s.feed_days = { spiderling: 2, juvenile: 4, subadult: 5, adult: 6 }[m.stage] || 4; return null; }
   if (m.type.endsWith("/log")) return l.slice(0, m.limit);
-  if (m.type.endsWith("/log_add")) { const e = { id: String(Math.random()), ts: m.ts || new Date().toISOString(), kind: m.kind, text: m.text || "", label: m.kind, data: m.instar ? { instar: m.instar } : undefined }; l.unshift(e); window.lastMsg = m; return e; }
+  if (m.type.endsWith("/log_add")) { const e = { id: String(Math.random()), ts: m.ts || new Date().toISOString(), kind: m.kind, text: m.text || "", label: m.kind, data: m.instar ? { instar: m.instar } : undefined }; l.unshift(e); window.lastMsg = m; const s = spiders.find((x) => x.entry_id === m.entry_id); if (m.kind === "feeding") { s.next_feeding = day(s.feed_days); s.state = "ok"; } if (m.kind === "refused" || m.kind === "skipped") { s.next_feeding = day(1); s.state = "ok"; } return e; }
   if (m.type.endsWith("/log_delete")) { logs[m.entry_id] = l.filter((e) => e.id !== m.log_id); return null; }
   if (m.type.endsWith("/premoult")) { const s = spiders.find((x) => x.entry_id === m.entry_id); s.premoult = m.on; s.state = m.on ? "premoult" : "ok"; return null; }
   throw new Error("unbekannt");
 } };
 const put = (tag, to, cfg) => { const c = document.createElement(tag); c.setConfig(cfg); c.hass = hass; to.append(c); };
+put("spinnen-pilot-feeding-card", over, {});
 put("spinnen-pilot-overview-card", over, {});
+put("spinnen-pilot-age-card", over, {});
 for (const s of spiders) put("spinnen-pilot-card", cards, { spider: s.entry_id });
 put("spinnen-pilot-log-card", cards, { spider: "a" });
 </script></body></html>
