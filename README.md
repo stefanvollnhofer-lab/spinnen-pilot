@@ -1,6 +1,6 @@
 # Spinnen-Pilot
 
-> **Version 1.4:** Urlaubsplan für die Vertretung und Zuchtplaner.
+> **Version 1.5:** Reisen im Kalender schalten den Urlaub von selbst ein.
 
 Home-Assistant-Integration für Springspinnen: Klima, Fütterung, Häutung und Tagebuch je Terrarium.
 
@@ -15,6 +15,7 @@ Das unveränderte Original liegt in `original/`.
 - **Häutung:** „Häutungsruhe“ stoppt die Futter-Erinnerung. Nach der Häutung gibt es einige Tage Wartezeit; die Fresshaut zählt mit. Verweigert eine Spinne zweimal nacheinander, wird Häutungsruhe vorgeschlagen. Die Karte zeigt die Tage zwischen den letzten Häutungen.
 - **Futtervorrat:** Stückzahl, Portion und Haltbarkeit eintragen. Eingetragene Fütterungen werden abgezogen; ab 5 Tagen Rest erscheint ein Hinweis. Ein Zuchtansatz geht ohne Stückzahl, er reicht bis zum Ablauf.
 - **Urlaub:** Zeitraum eingeben und eine Liste für die Vertretung bekommen: wer wann Futter bekommt und wann gesprüht wird. Solange wird nicht nach dem Füttern gefragt, Klima-Warnungen kommen weiter. Danach lassen sich die geplanten Fütterungen auf einmal eintragen.
+- **Reisen aus dem Kalender:** Alle Kalender in Home Assistant werden jede halbe Stunde gelesen, 90 Tage voraus. Als Reise zählen Termine über mehrere Tage mit Wörtern wie Urlaub, Reise, Hotel, Ferienhaus, Camping oder Kreuzfahrt im Titel, dazu Hin- und Rückflug bis 30 Tage auseinander. Der Plan folgt dem Termin, bis du seinen Zeitraum von Hand änderst. Ein gelöschter Plan kommt nicht wieder. Abschalten geht im Reiter „Urlaub“.
 - **Zucht:** Reifehäutung, Verpaarung, Kokon, Schlupf und Vereinzeln. Der Planer zeigt, wann der nächste Schritt ungefähr ansteht, und erinnert daran. Alles steht im Tagebuch des Weibchens; ein falscher Eintrag wird dort gelöscht.
 - **Tagebuch:** auch nachträglich mit Datum, Einträge lassen sich löschen.
 - **Farben:** Männchen schwarz-weiß, Weibchen wie bei ihrer Lokalform üblich (erkannt am Namen: Bahama, Andros, Soroa, Nord Florida, Apalachicola, Bahoruco). In den Einstellungen lässt sich auch eine feste Farbe wählen.

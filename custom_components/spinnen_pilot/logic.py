@@ -315,6 +315,94 @@ def holiday_missing(plan: dict, key: str, entries: list[dict], cfg: dict[str, An
     return [d for d in planned if d <= today and d not in have]
 
 
+# ---------------------------------------------------------------- Reisen aus dem Kalender
+TRIP = re.compile(r"urlaub|(?<![kp])reise|\bhotel|\bferien(?:haus|wohnung|dorf|park)|kreuzfahrt|\bcamping|trip\b", re.IGNORECASE)
+NO_TRIP = re.compile(r"urlaubs?(?:vertretung|sperre|antrag|planung)|zu ?hause|daheim|abgesagt|storniert", re.IGNORECASE)
+FLIGHT = re.compile(r"(?<!aus)flug\b", re.IGNORECASE)
+FLIGHT_PAIR_DAYS = 30
+
+
+def _event_days(event: dict) -> tuple[date, date] | None:
+    """Erster und letzter Tag eines Termins. Ganztägige Termine enden im Kalender erst am Tag danach."""
+    try:
+        first, end = datetime.fromisoformat(event["start"]), datetime.fromisoformat(event["end"])
+    except (KeyError, TypeError, ValueError):
+        return None
+    if end > first and end.hour == end.minute == 0:
+        end -= timedelta(days=1)
+    return first.date(), max(first.date(), end.date())
+
+
+def trips(calendars: dict[str, list[dict]]) -> tuple[list[dict], list[dict]]:
+    """Reisen aus allen Kalendern, dazu Flüge ohne erkennbare Rückkehr.
+
+    Eine Reise ist ein Termin über mehrere Tage mit passendem Wort im Titel oder ein Paar aus Hin- und Rückflug.
+    """
+    spans, flights = [], []
+    for calendar, events in calendars.items():
+        for event in events:
+            title, days = (event.get("summary") or "").strip(), _event_days(event)
+            if days is None or NO_TRIP.search(title):
+                continue
+            if days[0] < days[1] and (TRIP.search(title) or FLIGHT.search(title)):
+                spans.append((*days, title, [calendar]))
+            elif FLIGHT.search(title):
+                flights.append((days[0], title, calendar))
+    flights = sorted(f for f in flights if not any(a <= f[0] <= b for a, b, *_ in spans))
+    lone = []
+    while flights:
+        day, title, calendar = flights[0]
+        back = next((f for f in flights if f[0] > day), None)
+        if back and (back[0] - day).days <= FLIGHT_PAIR_DAYS:
+            spans.append((day, back[0], title, sorted({calendar, back[2]})))
+            flights = [f for f in flights if f[0] > back[0]]
+        else:
+            lone.append({"title": title, "date": day.isoformat()})
+            flights = [f for f in flights if f[0] > day]
+    found: list[list] = []
+    for first, end, title, names in sorted(spans, key=lambda s: s[:3]):
+        if found and first <= found[-1][1] + timedelta(days=1):  # überlappt oder schließt an
+            found[-1][1] = max(found[-1][1], end)
+            found[-1][3] = sorted({*found[-1][3], *names})
+        else:
+            found.append([first, end, title, names])
+    return [{"from": a.isoformat(), "to": b.isoformat(), "title": title, "calendars": names}
+            for a, b, title, names in found if (b - a).days < HOLIDAY_MAX_DAYS], lone
+
+
+def _overlap(a: dict, b: dict) -> bool:
+    return a["from"] <= b["to"] and b["from"] <= a["to"]
+
+
+def calendar_plan(plan: dict | None, found: list[dict], skip: list[dict], today: date, spray: int, read: set[str]) -> dict | None:
+    """Urlaubsplan an den Kalender angleichen. Von Hand angelegte oder geänderte Pläne bleiben, wie sie sind.
+
+    skip: Zeiträume, die schon beendet oder gelöscht wurden. read: Kalender, die gerade lesbar waren.
+    """
+    now = today.isoformat()
+    if plan and plan.get("auto"):
+        same = next((t for t in found if _overlap(t, plan)), None)
+        if plan["from"] <= now:
+            return {**plan, "to": same["to"]} if same else _next_trip(plan, found, skip, now, spray)
+        same = same or next((t for t in found if t["title"] == plan["title"]), None)
+        if same:
+            return {**plan, **same, "from": max(same["from"], now)}
+        if not set(plan["calendars"]) <= read:
+            return plan
+        plan = None
+    return _next_trip(plan, found, skip, now, spray)
+
+
+def _next_trip(plan: dict | None, found: list[dict], skip: list[dict], now: str, spray: int) -> dict | None:
+    """Nächste Reise einplanen, wenn Platz ist. Ein nicht abgeschlossener alter Plan weicht erst, wenn die Reise beginnt."""
+    if plan and plan["to"] >= now:
+        return plan
+    trip = next((t for t in found if t["to"] >= now and not any(_overlap(t, s) for s in [*skip, *([plan] if plan else [])])), None)
+    if trip is None or plan and trip["from"] > now:
+        return plan
+    return {**trip, "from": max(trip["from"], now), "spray": spray, "note": "", "auto": True}
+
+
 # ---------------------------------------------------------------- Futtervorrat
 STOCK_LOW_DAYS = 5
 STOCK_MAX_DAYS = 120

@@ -191,6 +191,37 @@ class Holiday(unittest.TestCase):
         r = L.holiday_days({**self.plan, "spray": 0}, [("a", e, {})])
         self.assertEqual(r["days"], [{"date": "2026-12-30", "feed": [], "spray": False, "breed": [{"key": "a", "next": "hatch"}]}])
 
+    def test_trips(self):
+        ev = lambda a, b, t: {"start": a, "end": b, "summary": t}
+        found, lone = L.trips({"calendar.a": [
+            ev("2027-02-01", "2027-02-08", "Urlaub Kroatien"), ev("2027-02-08T10:00:00+01:00", "2027-02-10T12:00:00+01:00", "Hotel Wien"),
+            ev("2027-01-01", "2027-01-04", "👨‍👧‍👦 Kinder-Wochenende"), ev("2027-01-05", "2027-01-06", "Urlaub beantragen"),
+            ev("2027-01-05", "2027-01-09", "Urlaubsvertretung"), ev("2027-01-05", "2027-01-09", "Preise vergleichen"),
+            ev("2027-01-05", "2027-01-09", "Urlaub zu Hause"), ev("2027-01-20", "2027-01-21", "Ausflug"), ev("x", None, "Reise")],
+            "calendar.b": [ev("2027-02-03", "2027-02-05", "Dienstreise"), ev("2027-03-01T14:00:00+01:00", "2027-03-01T17:00:00+01:00", "Flug nach Athen"),
+                           ev("2027-03-08T14:00:00+01:00", "2027-03-08T17:00:00+01:00", "Rückflug"), ev("2027-06-01T14:00:00+02:00", "2027-06-01T17:00:00+02:00", "Flug nach Rom")]})
+        self.assertEqual([(t["from"], t["to"], t["title"], t["calendars"]) for t in found], [
+            ("2027-02-01", "2027-02-10", "Urlaub Kroatien", ["calendar.a", "calendar.b"]), ("2027-03-01", "2027-03-08", "Flug nach Athen", ["calendar.b"])])
+        self.assertEqual(lone, [{"title": "Flug nach Rom", "date": "2027-06-01"}])
+
+    def test_calendar_plan(self):
+        trip = lambda a, b, t="Reise": {"from": a, "to": b, "title": t, "calendars": ["c"]}
+        go = lambda plan, found, day, skip=(), read=("c",): L.calendar_plan(plan, found, list(skip), date.fromisoformat(day), 2, set(read))
+        t = trip("2027-02-01", "2027-02-07")
+        p = go(None, [t], "2027-01-10")
+        self.assertEqual(p, {**t, "spray": 2, "note": "", "auto": True})
+        self.assertEqual(go(p, [t], "2027-01-10"), p)
+        self.assertEqual(go(p, [trip("2027-03-01", "2027-03-07")], "2027-01-10")["from"], "2027-03-01")  # verschoben
+        self.assertIsNone(go(p, [], "2027-01-10"))  # gelöscht
+        self.assertEqual(go(p, [], "2027-01-10", read=()), p)  # Kalender nicht lesbar
+        self.assertEqual(go(p, [], "2027-02-03"), p)  # läuft schon
+        self.assertEqual(go(p, [trip("2027-01-31", "2027-02-09")], "2027-02-03"), {**p, "to": "2027-02-09"})
+        self.assertIsNone(go(None, [t], "2027-01-10", [{"from": "2027-02-01", "to": "2027-02-03"}]))
+        self.assertEqual(go(self.plan, [trip("2027-01-02", "2027-01-08")], "2026-12-28"), self.plan)  # von Hand: bleibt
+        self.assertEqual(go(None, [trip("2027-01-08", "2027-01-15")], "2027-01-10")["from"], "2027-01-10")
+        self.assertEqual(go(p, [trip("2027-02-20", "2027-02-25", "B")], "2027-02-10"), p)  # erst abschließen
+        self.assertEqual(go(p, [trip("2027-02-20", "2027-02-25", "B")], "2027-02-20")["title"], "B")
+
     def test_usual_spray_gap(self):
         e = []
         for d in (0, 2, 4, 7):

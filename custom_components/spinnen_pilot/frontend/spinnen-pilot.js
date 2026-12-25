@@ -859,13 +859,20 @@ class SpiderHolidayCard extends SpiderPlanner {
       const { count } = await this._hass.callWS({ type: "spinnen_pilot/holiday_finish", fed });
       return fed ? `Urlaub beendet, ${count} ${count === 1 ? "Fütterung" : "Fütterungen"} eingetragen.` : "Urlaub beendet.";
     });
+    const calendar = h.calendar === undefined ? [] : [el("label", { style: "display:flex;gap:10px;align-items:center;min-height:44px;margin-top:12px" },
+      el("input", { type: "checkbox", checked: h.calendar, style: "width:22px;min-height:22px;flex:none;margin:0", onchange: (ev) => { const on = ev.currentTarget.checked; this._do(() => this._hass.callWS({ type: "spinnen_pilot/holiday_calendar", on })); } }),
+      el("span", { textContent: "Reisen aus dem Kalender übernehmen" }))];
     if (h.phase === "none") {
+      const flight = h.flights?.[0];
+      const help = !h.calendar ? [] : [el("div", { className: "muted", textContent: "Erkannt werden Termine über mehrere Tage mit Wörtern wie Urlaub, Reise oder Hotel sowie Hin- und Rückflug." }),
+        flight ? el("div", { className: "low", style: "margin-top:8px", textContent: `„${flight.title}“ am ${longDay(flight.date)}: Im Kalender fehlt die Rückkehr. Trag sie dort ein oder plane den Urlaub hier.` }) : null];
       this._$.body.replaceChildren(el("div", { className: "muted", textContent: "Erstellt eine Liste für deine Vertretung: wer wann Futter bekommt und wann gesprüht wird. Solange du weg bist, fragt die App nicht nach dem Füttern. Klima-Warnungen kommen weiter." }),
-        el("div", { className: "btns" }, button("🧳 Urlaub planen", () => this._edit(h), "on")));
+        el("div", { className: "btns" }, button("🧳 Urlaub planen", () => this._edit(h), "on")), ...calendar, ...help.filter(Boolean));
       return;
     }
     const kids = [], span = `${longDay(h.from)} bis ${longDay(h.to)}`;
     kids.push(el("div", { style: "font-weight:600", textContent: { planned: `Geplant: ${span}`, active: `Läuft: ${span}`, over: `Vorbei: ${span}` }[h.phase] }));
+    if (h.auto) kids.push(el("div", { className: "muted", textContent: `Aus dem Kalender: „${h.title}“.${h.phase === "over" ? "" : " Ändert sich der Termin, ändert sich der Plan mit."}` }));
     if (h.phase !== "planned") {
       const ask = this._ending || h.phase === "over";
       if (ask && h.missing) {
@@ -884,7 +891,7 @@ class SpiderHolidayCard extends SpiderPlanner {
             : this._ending ? null : button("Urlaub beenden", () => { this._ending = true; this._draw(); })));
     }
     if (h.phase === "planned") this._ending = false;
-    this._$.body.replaceChildren(...kids);
+    this._$.body.replaceChildren(...kids, ...calendar);
   }
 
   _text(h, stock) {

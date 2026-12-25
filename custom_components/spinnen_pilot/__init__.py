@@ -200,7 +200,7 @@ async def ws_holiday_set(hass: HomeAssistant, connection: websocket_api.ActiveCo
     if end < first or end < dt_util.now().date() or (end - first).days >= logic.HOLIDAY_MAX_DAYS:
         connection.send_error(msg["id"], "invalid_format", f"Bitte einen Zeitraum bis {logic.HOLIDAY_MAX_DAYS} Tage wählen, der noch nicht vorbei ist")
         return
-    await hass.data[HOLIDAY].async_set({"from": first.isoformat(), "to": end.isoformat(), "spray": msg["spray"], "note": msg["note"].strip()})
+    await hass.data[HOLIDAY].async_edit({"from": first.isoformat(), "to": end.isoformat(), "spray": msg["spray"], "note": msg["note"].strip()})
     connection.send_result(msg["id"])
 
 
@@ -209,6 +209,14 @@ async def ws_holiday_set(hass: HomeAssistant, connection: websocket_api.ActiveCo
 async def ws_holiday_finish(hass: HomeAssistant, connection: websocket_api.ActiveConnection, msg: dict) -> None:
     """Urlaub beenden oder löschen, auf Wunsch die Fütterungen laut Plan nachtragen."""
     connection.send_result(msg["id"], {"count": await hass.data[HOLIDAY].async_finish(msg["fed"])})
+
+
+@websocket_api.websocket_command({vol.Required("type"): f"{DOMAIN}/holiday_calendar", vol.Required("on"): bool})
+@websocket_api.async_response
+async def ws_holiday_calendar(hass: HomeAssistant, connection: websocket_api.ActiveConnection, msg: dict) -> None:
+    """Reisen aus dem Kalender übernehmen oder nicht."""
+    await hass.data[HOLIDAY].async_use_calendar(msg["on"])
+    connection.send_result(msg["id"])
 
 
 def _version() -> str:
@@ -222,12 +230,13 @@ async def async_setup(hass: HomeAssistant, config: ConfigType) -> bool:
     )
     for command in (ws_list, ws_log, ws_log_add, ws_log_delete, ws_premoult, ws_stage,
                     ws_log_edit, ws_stock, ws_stock_set, ws_stock_delete,
-                    ws_holiday, ws_holiday_set, ws_holiday_finish):
+                    ws_holiday, ws_holiday_set, ws_holiday_finish, ws_holiday_calendar):
         websocket_api.async_register_command(hass, command)
     hass.data[DOMAIN] = stock = Stock(hass)
     await stock.async_load()
     hass.data[HOLIDAY] = holiday = Holiday(hass)
     await holiday.async_load()
+    holiday.async_watch()
     hass.http.register_view(DisplayView())
     hass.http.register_view(AppView())
     version = await hass.async_add_executor_job(_version)
