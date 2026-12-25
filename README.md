@@ -60,7 +60,7 @@ Es gibt nur grobe Angaben, deshalb zeigt der Planer Zeitfenster und keine festen
 Als Schlupf zählt, wenn die Jungtiere den Kokon verlassen, nicht das Schlüpfen im Inneren.
 
 ## Installieren oder aktualisieren
-**Über HACS:** Menü oben rechts → „Benutzerdefinierte Repositories“ → `https://github.com/stefanvollnhofer-lab/spinnen-pilot`, Typ „Integration“ → herunterladen → Home Assistant neu starten.
+**Über den Marketplace** (seit Home Assistant 2026.11 eingebaut, ersetzt HACS): Einstellungen → Marketplace → „Über Link hinzufügen“ → `https://github.com/stefanvollnhofer-lab/spinnen-pilot`, Typ „Integration“ → installieren. Dafür ist eine Anmeldung bei GitHub nötig. Nach einem Update Home Assistant neu starten.
 Danach: Einstellungen → Geräte & Dienste → Integration hinzufügen → „Spinnen-Pilot“.
 
 **Von Hand:** `custom_components/spinnen_pilot` nach `/config/custom_components/` in Home Assistant kopieren, dann neu starten.
