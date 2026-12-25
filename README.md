@@ -4,7 +4,7 @@
 
 Home-Assistant-Integration für Springspinnen: Klima, Fütterung, Häutung und Tagebuch je Terrarium.
 
-Umgebaut aus [Aquaterra Pilot 0.4.2](https://github.com/Teschler193/aquaterra-pilot) von Teschler193 (MIT-Lizenz, siehe `LICENSE`).
+Eigene Lizenz, siehe `LICENSE`. Einzelne Teile stammen aus [Aquaterra Pilot 0.4.2](https://github.com/Teschler193/aquaterra-pilot) von Teschler193 und stehen weiter unter der MIT-Lizenz.
 Das unveränderte Original liegt in `original/`.
 
 ## Was es macht

@@ -79,6 +79,10 @@ function loadSpiders(hass, force = false) {
 }
 const changed = () => { cache.at = 0; window.dispatchEvent(new CustomEvent("spinnen-pilot-changed")); };
 
+// Meldung von außerhalb der Karten: beim nächsten Mal neu fragen
+window.addEventListener("spinnen-pilot-changed", () => { if (Date.now() - cache.at > 50) cache.at = 0; });
+const hasSensor = (sp) => Boolean(sp.temp_entity || sp.hum_entity);
+
 const colorsOf = (sp) => COLORS[sp.look] || COLORS.grey; // Auswahl: look() in logic.py
 
 // ------------------------------------------------------------------ Zeichnung
@@ -277,6 +281,7 @@ class SpiderCard extends SpiderBase {
     $.sub.textContent = sp.empty ? "Kein Tier eingezogen" : [sp.species, SEX[sp.sex], STAGE[sp.stage], sp.instar && `FH ${sp.instar}`].filter(Boolean).join(" · ");
     $.badge.className = `badge ${sp.state}`;
     $.badge.textContent = STATE[sp.state];
+    $.vals.hidden = !hasSensor(sp);
     $.temp.textContent = `${sp.frozen ? "zuletzt " : ""}${num(sp.temp)} °C`;
     $.hum.textContent = `${sp.frozen ? "zuletzt " : ""}${num(sp.hum, 0)} %`;
     $.warn.replaceChildren(...sp.warnings.map((w) => el("div", { textContent: `⚠ ${w}` })));
@@ -325,7 +330,7 @@ class SpiderCard extends SpiderBase {
     $.animal = [el("button", { textContent: "🪰 Gefüttert?", onclick: () => openCard(this.shadowRoot, this._hass, "feeding", { spider: this._sp.entry_id }) }), ...["spray", "moult"].map(quick), $.premoult];
     const style = `${STYLE}
       .top{position:relative}.vals{position:absolute;left:12px;top:12px;display:flex;gap:8px}
-      .vals button{background:rgba(20,16,24,.78);color:#fff;font-weight:600}
+      .vals[hidden]{display:none}.vals button{background:rgba(20,16,24,.78);color:#fff;font-weight:600}
       .head{display:flex;justify-content:space-between;align-items:start;gap:12px}
       .warn{margin-top:10px;color:var(--error-color,#b3261e);font-weight:500}
       .facts{display:grid;grid-template-columns:1fr 1fr;gap:8px 16px;margin:12px 0;font-size:14px}
@@ -333,7 +338,7 @@ class SpiderCard extends SpiderBase {
       .toast{margin-top:12px;display:flex;gap:12px;align-items:center}.hint{display:grid;gap:8px;justify-items:start;margin:12px 0;padding:12px;border-radius:12px;border:1px solid var(--divider-color,#ccc)}
       .hint[hidden],.toast[hidden],.facts[hidden],.btns [hidden]{display:none}`;
     this.shadowRoot.replaceChildren(el("style", { textContent: style }), el("ha-card", {},
-      el("div", { className: "top" }, $.scene, el("div", { className: "vals" }, $.temp, $.hum)),
+      el("div", { className: "top" }, $.scene, $.vals = el("div", { className: "vals" }, $.temp, $.hum)),
       el("div", { className: "pad" },
         el("div", { className: "head" }, el("div", {}, $.name, $.sub), $.badge),
         $.warn, $.hint, $.facts, $.pause,
@@ -487,6 +492,7 @@ class SpiderOverviewCard extends SpiderBase {
       if (!t) { this._built = null; continue; }
       t.badge.className = `badge ${s.state}`;
       t.badge.textContent = STATE[s.state];
+      t.vals.hidden = !hasSensor(s);
       t.vals.textContent = `${s.frozen ? "zuletzt " : ""}${num(s.temp)} °C · ${num(s.hum, 0)} %`;
       t.food.textContent = s.empty ? "Kein Tier eingezogen" : s.warnings[0] || (s.premoult ? "Häutung: nicht füttern" : s.premoult_hint ? "2× verweigert: Häutung möglich" : s.next_feeding ? (dayDiff(toDate(s.next_feeding)) < 0 ? "Futter überfällig" : `Futter ${relative(s.next_feeding)}`) : "Futter noch nicht eingetragen");
       if (s.breeding) t.food.textContent += ` · 🥚 ${s.breeding.todo || STEP[s.breeding.step]}`;
@@ -936,7 +942,7 @@ class SpiderHolidayCard extends SpiderPlanner {
       const flight = h.flights?.[0];
       const help = !h.calendar ? [] : [el("div", { className: "muted", textContent: "Erkannt werden Termine über mehrere Tage mit Wörtern wie Urlaub, Reise oder Hotel sowie Hin- und Rückflug." }),
         flight ? el("div", { className: "low", style: "margin-top:8px", textContent: `„${flight.title}“ am ${longDay(flight.date)}: Im Kalender fehlt die Rückkehr. Trag sie dort ein oder plane den Urlaub hier.` }) : null];
-      this._$.body.replaceChildren(el("div", { className: "muted", textContent: "Erstellt eine Liste für deine Vertretung: wer wann Futter bekommt und wann gesprüht wird. Solange du weg bist, fragt die App nicht nach dem Füttern. Klima-Warnungen kommen weiter." }),
+      this._$.body.replaceChildren(el("div", { className: "muted", textContent: `Erstellt eine Liste für deine Vertretung: wer wann Futter bekommt und wann gesprüht wird. Solange du weg bist, fragt die App nicht nach dem Füttern.${h.calendar === undefined ? "" : " Klima-Warnungen kommen weiter."}` }),
         el("div", { className: "btns" }, button("🧳 Urlaub planen", () => this._edit(h), "on")), ...calendar, ...help.filter(Boolean));
       return;
     }
