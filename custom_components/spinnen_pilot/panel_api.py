@@ -1,4 +1,4 @@
-"""Zugang für ein eigenes Display (ESP32): Stand abholen, Einträge schicken. Braucht ein HA-Token."""
+"""Zugang für ein eigenes Display (ESP32) und die Meldungen der Handy-App. Braucht ein HA-Token."""
 from __future__ import annotations
 
 import re
@@ -73,3 +73,38 @@ class DisplayView(HomeAssistantView):
         else:
             await rt.async_log(data["kind"], data["text"], ts, None, data["id"])
         return self.json({"ok": True})
+
+
+class AppView(HomeAssistantView):
+    """Für die Handymeldungen: was ist fällig, und die Antwort eintragen, ohne die App zu öffnen."""
+
+    url = f"/api/{DOMAIN}/app"
+    name = f"api:{DOMAIN}:app"
+
+    async def get(self, request):
+        """n = Tag der nächsten Fütterung seit 1.1.1970 (0 = nichts geplant), d = schon länger zu trocken."""
+        hass = request.app[KEY_HASS]
+        now = dt_util.now()
+        return self.json({
+            "places": {_place(rt.entry.title): {
+                "n": rt.next_feeding.toordinal() - 719163 if rt.next_feeding else 0,
+                "d": rt.climate.spray_due(now) and not logic.opt(rt.cfg, "empty"),
+            } for rt in _runtimes(hass)},
+            "stock": hass.data[DOMAIN].state()["text"],
+        })
+
+    @RequestDataValidator(vol.Schema({
+        vol.Required("kind"): vol.In(["feeding", "skipped", "spray"]),
+        vol.Required("places"): vol.All([str], vol.Length(min=1, max=50)),
+    }))
+    async def post(self, request, data):
+        """Eine Antwort für mehrere Terrarien. Doppelt geschickt zählt nur einmal."""
+        kind, now, done = data["kind"], dt_util.now(), []
+        for rt in _runtimes(request.app[KEY_HASS]):
+            place = _place(rt.entry.title)
+            if place not in data["places"] or logic.opt(rt.cfg, "empty"):
+                continue
+            if not logic.answered(rt.entries, kind, now):
+                await rt.async_log(kind, "", now, None if kind == "spray" else {"open": True})
+            done.append(place)
+        return self.json({"done": sorted(done)})

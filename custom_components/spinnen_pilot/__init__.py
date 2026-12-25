@@ -21,8 +21,9 @@ from homeassistant.util import dt as dt_util
 from . import logic
 from .dashboard import register_dashboard
 from .logic import DOMAIN, KINDS
-from .panel_api import DisplayView
+from .panel_api import AppView, DisplayView
 from .runtime import SpiderRuntime
+from .stock import Stock
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -127,6 +128,57 @@ async def ws_stage(hass: HomeAssistant, connection: websocket_api.ActiveConnecti
     connection.send_result(msg["id"])
 
 
+@websocket_api.websocket_command({
+    vol.Required("type"): f"{DOMAIN}/log_edit",
+    vol.Required("entry_id"): str,
+    vol.Required("log_id"): str,
+    vol.Required("kind"): vol.In(["feeding", "refused", "skipped"]),
+    vol.Optional("text", default=""): vol.All(str, vol.Length(max=500)),
+})
+@websocket_api.async_response
+async def ws_log_edit(hass: HomeAssistant, connection: websocket_api.ActiveConnection, msg: dict) -> None:
+    """Nach der Antwort in der Handymeldung: Futter oder Grund nachtragen."""
+    rt = _runtime(hass, msg["entry_id"])
+    if rt is None or not await rt.async_log_edit(msg["log_id"], msg["kind"], msg["text"]):
+        connection.send_error(msg["id"], "not_found", "Eintrag nicht gefunden")
+        return
+    connection.send_result(msg["id"])
+
+
+@websocket_api.websocket_command({vol.Required("type"): f"{DOMAIN}/stock"})
+@callback
+def ws_stock(hass: HomeAssistant, connection: websocket_api.ActiveConnection, msg: dict) -> None:
+    """Futtervorrat und wie lange er reicht."""
+    connection.send_result(msg["id"], hass.data[DOMAIN].state())
+
+
+@websocket_api.websocket_command({
+    vol.Required("type"): f"{DOMAIN}/stock_set",
+    vol.Required("food"): vol.All(str, vol.Strip, vol.Length(min=1, max=60), vol.Match(r"^[^,]+$")),
+    vol.Optional("count", default=None): vol.Any(None, vol.All(int, vol.Range(min=0, max=100000))),
+    vol.Optional("per", default=1): vol.All(int, vol.Range(min=1, max=1000)),
+    vol.Required("bought"): cv.date,
+    vol.Optional("keep_days", default=None): vol.Any(None, vol.All(int, vol.Range(min=1, max=365))),
+})
+@websocket_api.async_response
+async def ws_stock_set(hass: HomeAssistant, connection: websocket_api.ActiveConnection, msg: dict) -> None:
+    """Futter zählen oder neu anlegen. Ein Name kommt nur einmal vor."""
+    if msg["count"] is None and msg["keep_days"] is None:
+        connection.send_error(msg["id"], "invalid_format", "Bitte Stückzahl oder Haltbarkeit angeben")
+        return
+    await hass.data[DOMAIN].async_set({
+        "food": msg["food"], "count": msg["count"], "per": msg["per"], "bought": msg["bought"].isoformat(),
+        "keep_days": msg["keep_days"], "counted": dt_util.now().isoformat()})
+    connection.send_result(msg["id"])
+
+
+@websocket_api.websocket_command({vol.Required("type"): f"{DOMAIN}/stock_delete", vol.Required("food"): str})
+@websocket_api.async_response
+async def ws_stock_delete(hass: HomeAssistant, connection: websocket_api.ActiveConnection, msg: dict) -> None:
+    await hass.data[DOMAIN].async_delete(msg["food"])
+    connection.send_result(msg["id"])
+
+
 def _version() -> str:
     return json.loads((Path(__file__).parent / "manifest.json").read_text(encoding="utf-8"))["version"]
 
@@ -136,9 +188,13 @@ async def async_setup(hass: HomeAssistant, config: ConfigType) -> bool:
     await hass.http.async_register_static_paths(
         [StaticPathConfig(f"/{DOMAIN}", str(Path(__file__).parent / "frontend"), cache_headers=False)]
     )
-    for command in (ws_list, ws_log, ws_log_add, ws_log_delete, ws_premoult, ws_stage):
+    for command in (ws_list, ws_log, ws_log_add, ws_log_delete, ws_premoult, ws_stage,
+                    ws_log_edit, ws_stock, ws_stock_set, ws_stock_delete):
         websocket_api.async_register_command(hass, command)
+    hass.data[DOMAIN] = stock = Stock(hass)
+    await stock.async_load()
     hass.http.register_view(DisplayView())
+    hass.http.register_view(AppView())
     version = await hass.async_add_executor_job(_version)
     add_extra_js_url(hass, f"/{DOMAIN}/{CARD_FILE}?v={version}")
     try:

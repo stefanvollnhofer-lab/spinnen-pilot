@@ -278,6 +278,8 @@ class SpiderCard extends SpiderBase {
       ["Gehäutet", sp.last_moult ? relative(sp.last_moult) : "noch nicht eingetragen"],
       ["Besprüht", sp.last_spray ? relative(sp.last_spray) : "noch nicht eingetragen"],
     ];
+    if (sp.moult_gaps?.length) facts.push(["Zwischen den Häutungen", `${sp.moult_gaps.join(", ")} Tage`]);
+    $.hint.hidden = !sp.premoult_hint;
     $.facts.replaceChildren(...facts.map(([k, v]) => el("div", {}, el("div", { className: "muted", textContent: k }), el("div", { textContent: v }))));
     $.premoult.classList.toggle("on", sp.premoult);
     $.premoult.setAttribute("aria-pressed", String(sp.premoult));
@@ -297,6 +299,8 @@ class SpiderCard extends SpiderBase {
     $.badge = el("span", { className: "badge" });
     $.warn = el("div", { className: "warn", role: "alert" });
     $.pause = el("div", { className: "muted" });
+    $.hint = el("div", { className: "hint" }, el("span", { textContent: "Zweimal nacheinander Futter verweigert. Vielleicht steht eine Häutung an." }),
+      el("button", { textContent: "💤 Häutungsruhe einschalten", onclick: (ev) => this._run(ev.currentTarget, () => this._hass.callWS({ type: "spinnen_pilot/premoult", entry_id: this._sp.entry_id, on: true })) }));
     $.facts = el("div", { className: "facts" });
     $.premoult = el("button", { textContent: "💤 Häutungsruhe", onclick: (ev) => this._run(ev.currentTarget, () => this._hass.callWS({ type: "spinnen_pilot/premoult", entry_id: this._sp.entry_id, on: !this._sp.premoult })) });
     $.toast = el("div", { className: "toast", hidden: true, role: "status" });
@@ -308,12 +312,13 @@ class SpiderCard extends SpiderBase {
       .warn{margin-top:10px;color:var(--error-color,#b3261e);font-weight:500}
       .facts{display:grid;grid-template-columns:1fr 1fr;gap:8px 16px;margin:12px 0;font-size:14px}
       .btns{display:flex;flex-wrap:wrap;gap:8px}
-      .toast{margin-top:12px;display:flex;gap:12px;align-items:center}.toast[hidden],.facts[hidden],.btns [hidden]{display:none}`;
+      .toast{margin-top:12px;display:flex;gap:12px;align-items:center}.hint{display:grid;gap:8px;justify-items:start;margin:12px 0;padding:12px;border-radius:12px;border:1px solid var(--divider-color,#ccc)}
+      .hint[hidden],.toast[hidden],.facts[hidden],.btns [hidden]{display:none}`;
     this.shadowRoot.replaceChildren(el("style", { textContent: style }), el("ha-card", {},
       el("div", { className: "top" }, $.scene, el("div", { className: "vals" }, $.temp, $.hum)),
       el("div", { className: "pad" },
         el("div", { className: "head" }, el("div", {}, $.name, $.sub), $.badge),
-        $.warn, $.facts, $.pause,
+        $.warn, $.hint, $.facts, $.pause,
         el("div", { className: "btns", style: "margin-top:12px" }, ...$.animal, quick("cleaning"), quick("substrate"),
           el("button", { textContent: "📖 Tagebuch", onclick: () => openDiary(this.shadowRoot, this._hass, this._sp) })),
         $.toast)));
@@ -435,8 +440,9 @@ async function openDiary(root, hass, sp) {
 class SpiderOverviewCard extends SpiderBase {
   getGridOptions() { return { columns: "full", rows: "auto" }; }
 
-  _show(list) {
+  async _show(list) {
     if (!list.length) return this._missing(list);
+    this._hass.callWS({ type: "spinnen_pilot/stock" }).then((s) => { this._stock.textContent = s.text && `🪰 ${s.text}`; this._stock.hidden = !s.text; }, () => {});
     const sig = JSON.stringify(list.map((s) => [s.name, s.look, s.empty]));
     if (this._built !== sig) this._build(list, sig);
     const due = list.filter(isDue);
@@ -453,7 +459,7 @@ class SpiderOverviewCard extends SpiderBase {
       t.badge.className = `badge ${s.state}`;
       t.badge.textContent = STATE[s.state];
       t.vals.textContent = `${num(s.temp)} °C · ${num(s.hum, 0)} %`;
-      t.food.textContent = s.empty ? "Kein Tier eingezogen" : s.warnings[0] || (s.premoult ? "Häutung: nicht füttern" : s.next_feeding ? (dayDiff(toDate(s.next_feeding)) < 0 ? "Futter überfällig" : `Futter ${relative(s.next_feeding)}`) : "Futter noch nicht eingetragen");
+      t.food.textContent = s.empty ? "Kein Tier eingezogen" : s.warnings[0] || (s.premoult ? "Häutung: nicht füttern" : s.premoult_hint ? "2× verweigert: Häutung möglich" : s.next_feeding ? (dayDiff(toDate(s.next_feeding)) < 0 ? "Futter überfällig" : `Futter ${relative(s.next_feeding)}`) : "Futter noch nicht eingetragen");
     }
   }
 
@@ -461,6 +467,7 @@ class SpiderOverviewCard extends SpiderBase {
     this._built = sig;
     this._tiles = new Map();
     this._head = el("div", { className: "muted", style: "margin-bottom:12px" });
+    this._stock = el("div", { className: "low", hidden: true });
     const grid = el("div", { className: "grid" });
     for (const s of list) {
       const pic = el("div", { className: "pic", style: s.empty ? "visibility:hidden" : "" });
@@ -473,8 +480,8 @@ class SpiderOverviewCard extends SpiderBase {
     this.shadowRoot.replaceChildren(el("style", { textContent: `${STYLE}
       .grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(270px,1fr));gap:12px}
       .tile{display:grid;grid-template-columns:104px 1fr;gap:12px;align-items:center;text-align:left;border-radius:14px;padding:12px}
-      .name{font-weight:600;font-size:16px}.vals{font-size:15px;margin:2px 0}.small{font-size:13px;margin-bottom:6px}.info{min-width:0;overflow-wrap:anywhere}` }),
-    el("ha-card", {}, el("div", { className: "pad" }, el("h3", { textContent: "Meine Spinnen" }), this._head,
+      .name{font-weight:600;font-size:16px}.vals{font-size:15px;margin:2px 0}.small{font-size:13px;margin-bottom:6px}.info{min-width:0;overflow-wrap:anywhere}.low{margin-bottom:12px;font-weight:600;color:var(--error-color,#b3261e)}.low[hidden]{display:none}` }),
+    el("ha-card", {}, el("div", { className: "pad" }, el("h3", { textContent: "Meine Spinnen" }), this._head, this._stock,
       el("button", { textContent: "🪰 Gefüttert?", style: "margin-bottom:12px", onclick: () => openFeeding(this.shadowRoot, this._hass, {}) }), grid)));
   }
 
@@ -513,16 +520,50 @@ class SpiderFeedingCard extends SpiderBase {
     const form = el("form", { onsubmit: (ev) => { ev.preventDefault(); const t = $.other.value.trim(); if (t) this._save(this._answer === "ja" ? "feeding" : "skipped", t); } }, $.other, $.save);
     $.ask.append($.question, $.what, form);
     $.done = el("div", { className: "done", role: "status" });
+    $.late = el("div", { className: "late" });
     this.shadowRoot.replaceChildren(el("style", { textContent: `${STYLE}
       .chips{display:flex;flex-wrap:wrap;gap:8px}.chips button{min-height:44px;border-radius:22px}
       .big{min-height:52px;border-radius:26px;font-weight:600;font-size:17px}.yn{display:grid;grid-template-columns:1fr 1fr;gap:12px;margin:16px 0 0}
       .ask{margin-top:18px}.ask[hidden]{display:none}form{display:flex;gap:8px;margin-top:12px}
       input{font:inherit;font-size:16px;flex:1;min-width:0;padding:8px 12px;border-radius:10px;border:1px solid var(--divider-color,#ccc);background:var(--primary-background-color,#fff);color:inherit}
+      .late{display:grid;gap:10px;margin-bottom:18px}.late:empty{display:none}
       .done{margin-top:14px;display:flex;flex-wrap:wrap;gap:8px 12px;align-items:center}.done:empty{display:none}p{margin:0 0 10px}` }),
-    el("ha-card", {}, el("div", { className: "pad" }, el("h3", { textContent: "Gefüttert?" }), $.hint, $.who, el("div", { className: "yn" }, $.yes, $.no), $.ask, $.done)));
+    el("ha-card", {}, el("div", { className: "pad" }, $.late, el("h3", { textContent: "Gefüttert?" }), $.hint, $.who, el("div", { className: "yn" }, $.yes, $.no), $.ask, $.done)));
+  }
+
+  // In der Handymeldung beantwortet: Futter oder Grund nachtragen.
+  _drawLate() {
+    const names = (group) => group.map((s) => shortName(s.name)).join(", ");
+    const fed = this._list.filter((s) => s.followup?.kind === "feeding"), not = this._list.filter((s) => s.followup && s.followup.kind !== "feeding");
+    const block = (group, question, options) => group.length ? [el("h3", { textContent: question, style: "margin:0" }),
+      el("div", { className: "chips" }, ...options.map(([label, kind, text = label]) => el("button", { textContent: label, disabled: Boolean(this._busy), onclick: () => this._fill(group, label, kind, text) })))] : [];
+    this._$.late.replaceChildren(
+      ...block(fed, `Was haben ${names(fed)} bekommen?`.replace("haben", fed.length > 1 ? "haben" : "hat"), [...[...new Set(fed.flatMap((s) => s.foods))].map((f) => [f, "feeding"]), ["Weiß ich nicht", "feeding", ""]]),
+      ...block(not, `Warum ${not.length > 1 ? "wurden" : "wurde"} ${names(not)} nicht gefüttert?`, REASONS));
+  }
+
+  async _fill(group, label, kind, text) {
+    this._busy = true;
+    this._draw();
+    let note = `✓ ${group.map((s) => shortName(s.name)).join(", ")}: ${label} nachgetragen.`;
+    try {
+      for (const s of group) await this._hass.callWS({ type: "spinnen_pilot/log_edit", entry_id: s.entry_id, log_id: s.followup.id, kind, text: kind === "refused" ? "" : text });
+    } catch (e) { note = `Das ging nicht: ${errorText(e)}`; }
+    this._busy = false;
+    this._$.done.replaceChildren(el("span", { textContent: note }), ...(label === "Häutet sich bald" ? [this._rest(group)] : []));
+    this._draw();
+    changed();
+  }
+
+  _rest(spiders) {
+    return this._action("💤 Häutungsruhe einschalten", async () => {
+      for (const s of spiders) await this._hass.callWS({ type: "spinnen_pilot/premoult", entry_id: s.entry_id, on: true });
+      return "Häutungsruhe ist an. Bis zur Häutung wird nicht mehr gefragt.";
+    });
   }
 
   _draw() {
+    this._drawLate();
     const $ = this._$;
     const due = this._list.filter(isDue);
     const one = this._config.spider && this._list[0];
@@ -587,10 +628,12 @@ class SpiderFeedingCard extends SpiderBase {
         }
         return "Rückgängig gemacht.";
       }));
-      if (reason === "Häutet sich bald") done.push(this._action("💤 Häutungsruhe einschalten", async () => {
-        for (const x of saved) await this._hass.callWS({ type: "spinnen_pilot/premoult", entry_id: x.s.entry_id, on: true });
-        return "Häutungsruhe ist an. Bis zur Häutung wird nicht mehr gefragt.";
-      }));
+      if (reason === "Häutet sich bald") done.push(this._rest(saved.map((x) => x.s)));
+      if (kind === "refused") { // zum zweiten Mal hintereinander?
+        const fresh = await loadSpiders(this._hass, true).catch(() => []);
+        const hint = saved.map((x) => x.s).filter((s) => fresh.find((f) => f.entry_id === s.entry_id)?.premoult_hint);
+        if (hint.length) done.push(el("span", { textContent: `${hint.map((s) => shortName(s.name)).join(", ")}: zweimal nacheinander verweigert, vielleicht steht eine Häutung an.` }), this._rest(hint));
+      }
     }
     if (problem) done.push(el("span", { textContent: problem, style: "color:var(--error-color,#b3261e)" }));
     this._$.done.replaceChildren(...done);
@@ -638,7 +681,7 @@ class SpiderAgeCard extends SpiderBase {
       select{font:inherit;font-size:16px;min-height:44px;width:100%;padding:8px;border-radius:10px;border:1px solid var(--divider-color,#ccc);background:var(--primary-background-color,#fff);color:inherit}
       .line{display:flex;justify-content:space-between;gap:8px}.warn{color:var(--error-color,#b3261e)}` }),
     el("ha-card", {}, el("div", { className: "pad" }, el("h3", { textContent: "Alter und Fütterungsabstand" }),
-      el("div", { className: "muted", textContent: "Jüngere Spinnen brauchen öfter Futter. Ohne Alter gilt der Abstand aus den Einstellungen." }), note,
+      el("div", { className: "muted", textContent: "Jüngere Spinnen brauchen öfter Futter. Ohne Alter gilt der fest eingestellte Abstand." }), note,
       el("div", { className: "rows" }, ...spiders.map((s) => {
         const pick = el("select", {}, ...AGES.map(([v, t]) => el("option", { value: v, textContent: t, selected: v === s.stage })));
         pick.onchange = async () => {
@@ -650,6 +693,87 @@ class SpiderAgeCard extends SpiderBase {
         };
         return el("label", {}, el("span", { className: "line" }, el("span", { textContent: shortName(s.name) }), el("span", { className: "muted", textContent: `${every(s.feed_days)}${s.feed_auto ? "" : " (fest)"}` })), pick);
       })))));
+  }
+}
+
+// ------------------------------------------------------------------ Futtervorrat
+class SpiderStockCard extends SpiderBase {
+  getGridOptions() { return { columns: "full", rows: "auto" }; }
+
+  async _show(list) {
+    this._foods = [...new Set(list.flatMap((s) => s.foods))];
+    if (!this._built) { this._built = true; this._build(); }
+    let stock;
+    try { stock = await this._hass.callWS({ type: "spinnen_pilot/stock" }); } catch { return; }
+    const $ = this._$;
+    const date = (iso) => toDate(iso).toLocaleDateString("de", { day: "numeric", month: "long" });
+    const week = Math.round(stock.week);
+    const need = `Bedarf: etwa ${week} ${week === 1 ? "Portion" : "Portionen"} pro Woche.`;
+    $.sum.className = stock.low ? "low" : "";
+    $.sum.textContent = stock.items.length && stock.days != null ? stock.text || (stock.days >= 120 ? "Reicht noch über 4 Monate." : `Reicht noch etwa ${stock.days} Tage.`) : "";
+    $.need.textContent = stock.items.length ? need : `Trag ein, was du da hast. Dann meldet sich die App, bevor das Futter ausgeht. ${need}`;
+    $.list.replaceChildren(...stock.items.map((i) => {
+      const facts = [i.left == null ? "Zuchtansatz" : `noch ${i.left} von ${i.count}`, i.per > 1 && `${i.per} pro Fütterung`, i.until && (i.over ? `abgelaufen am ${date(i.until)}` : `hält bis ${date(i.until)}`)];
+      const del = el("button", { textContent: "✕", ariaLabel: `${i.food} löschen`, onclick: () => {
+        if (del.textContent === "✕") { del.textContent = "Löschen?"; setTimeout(() => { del.textContent = "✕"; }, 4000); return; }
+        this._send({ type: "spinnen_pilot/stock_delete", food: i.food });
+      } });
+      return el("div", { className: "row" }, el("div", {}, el("div", { textContent: i.food, style: "font-weight:600" }), el("div", { className: "muted", textContent: facts.filter(Boolean).join(" · ") })),
+        el("button", { textContent: "Ändern", ariaLabel: `${i.food} ändern`, onclick: () => this._edit(i) }), del);
+    }));
+  }
+
+  _build() {
+    const $ = (this._$ = {});
+    const field = (label, input) => el("label", {}, el("span", { className: "muted", textContent: label }), input);
+    $.sum = el("div");
+    $.need = el("div", { className: "muted" });
+    $.list = el("div");
+    $.add = el("button", { textContent: "＋ Futter eintragen", onclick: () => this._edit(null) });
+    $.food = el("input", { type: "text", required: true, maxLength: 60, pattern: "[^,]+" });
+    $.foods = el("datalist", { id: "foods" });
+    $.food.setAttribute("list", "foods");
+    $.count = el("input", { type: "number", min: 0, max: 100000, step: 1, inputMode: "numeric", placeholder: "leer = Zuchtansatz" });
+    $.per = el("input", { type: "number", min: 1, max: 1000, step: 1, inputMode: "numeric", required: true });
+    $.bought = el("input", { type: "date", required: true });
+    $.keep = el("input", { type: "number", min: 1, max: 365, step: 1, inputMode: "numeric", placeholder: "z. B. 14" });
+    $.error = el("div", { className: "low", role: "alert" });
+    $.form = el("form", { hidden: true, onsubmit: async (ev) => {
+      ev.preventDefault();
+      const n = (input) => (input.value === "" ? null : Number(input.value));
+      if (n($.count) == null && n($.keep) == null) { $.error.textContent = "Bitte die Stückzahl oder die Haltbarkeit angeben."; return; }
+      if (await this._send({ type: "spinnen_pilot/stock_set", food: $.food.value.trim(), count: n($.count), per: n($.per), bought: $.bought.value, keep_days: n($.keep) })) this._edit();
+    } }, field("Futtertier", $.food), $.foods, field("Stück jetzt da", $.count), field("Stück pro Fütterung und Spinne", $.per), field("Gekauft oder angesetzt am", $.bought), field("Hält ungefähr (Tage)", $.keep),
+    el("div", { className: "btns" }, el("button", { type: "submit", className: "on", textContent: "Speichern" }), el("button", { type: "button", textContent: "Abbrechen", onclick: () => this._edit() })));
+    this.shadowRoot.replaceChildren(el("style", { textContent: `${STYLE}
+      .row{display:grid;grid-template-columns:1fr auto auto;gap:8px;align-items:center;padding:10px 0;border-bottom:1px solid var(--divider-color,#ddd);overflow-wrap:anywhere}
+      .low{color:var(--error-color,#b3261e);font-weight:600}form{display:grid;grid-template-columns:repeat(auto-fit,minmax(220px,1fr));gap:12px;margin-top:12px;align-items:end}[hidden]{display:none!important}
+      label{display:grid;gap:4px}.btns{display:flex;gap:8px}button{min-height:44px;border-radius:22px}
+      input{font:inherit;font-size:16px;min-width:0;width:100%;min-height:44px;box-sizing:border-box;padding:8px;border-radius:10px;border:1px solid var(--divider-color,#ccc);background:var(--primary-background-color,#fff);color:inherit}` }),
+    el("ha-card", {}, el("div", { className: "pad" }, el("h3", { textContent: "Futtervorrat" }), $.sum, $.need, $.list, $.error, el("div", { style: "margin-top:12px" }, $.add), $.form)));
+  }
+
+  // undefined = schließen, null = neu, sonst Eintrag ändern
+  _edit(item) {
+    const $ = this._$;
+    const open = item !== undefined;
+    $.form.hidden = !open;
+    $.add.hidden = open;
+    $.error.textContent = "";
+    if (!open) return;
+    $.food.value = item?.food || "";
+    $.food.readOnly = Boolean(item);
+    $.count.value = item?.left ?? "";
+    $.per.value = item?.per || 1;
+    $.bought.value = item?.bought || new Date().toLocaleDateString("sv");
+    $.keep.value = item?.keep_days || "";
+    $.foods.replaceChildren(...this._foods.map((f) => el("option", { value: f })));
+    (item ? $.count : $.food).focus();
+  }
+
+  async _send(msg) {
+    this._$.error.textContent = "";
+    try { await this._hass.callWS(msg); changed(); return true; } catch (e) { this._$.error.textContent = `Nicht gespeichert: ${errorText(e)}`; return false; }
   }
 }
 
@@ -706,7 +830,7 @@ class SpiderStrategy extends HTMLElement {
     const full = { grid_options: { columns: "full" } };
     return {
       views: [
-        { type: "sections", title: "Alle", path: "alle", max_columns: 3, sections: [{ type: "grid", column_span: 3, cards: [{ type: "custom:spinnen-pilot-overview-card", ...full }, { type: "custom:spinnen-pilot-age-card", ...full }] }] },
+        { type: "sections", title: "Alle", path: "alle", max_columns: 3, sections: [{ type: "grid", column_span: 3, cards: [{ type: "custom:spinnen-pilot-overview-card", ...full }] }] },
         ...list.map((s) => ({
           type: "sections", title: shortName(s.name), path: viewPath(s), max_columns: 3,
           sections: [
@@ -717,6 +841,7 @@ class SpiderStrategy extends HTMLElement {
             ] },
           ],
         })),
+        { type: "sections", title: "Einstellungen", path: "einstellungen", max_columns: 3, sections: [{ type: "grid", column_span: 3, cards: [{ type: "custom:spinnen-pilot-age-card", ...full }, { type: "custom:spinnen-pilot-stock-card", ...full }] }] },
       ],
     };
   }
@@ -729,6 +854,7 @@ define("spinnen-pilot-overview-card", SpiderOverviewCard);
 define("spinnen-pilot-log-card", SpiderLogCard);
 define("spinnen-pilot-feeding-card", SpiderFeedingCard);
 define("spinnen-pilot-age-card", SpiderAgeCard);
+define("spinnen-pilot-stock-card", SpiderStockCard);
 define("ll-strategy-dashboard-spinnen-pilot", SpiderStrategy);
 
 window.customCards = window.customCards || [];
@@ -737,5 +863,6 @@ window.customCards.push(
   { type: "spinnen-pilot-overview-card", name: "Alle Spinnen", description: "Übersicht aller Spinnen." },
   { type: "spinnen-pilot-feeding-card", name: "Gefüttert?", description: "Fütterung für mehrere Spinnen auf einmal eintragen." },
   { type: "spinnen-pilot-age-card", name: "Alter der Spinnen", description: "Alter und Fütterungsabstand." },
+  { type: "spinnen-pilot-stock-card", name: "Futtervorrat", description: "Was ist da und wie lange reicht es?" },
   { type: "spinnen-pilot-log-card", name: "Spinnen-Tagebuch", description: "Letzte Einträge einer Spinne." },
 );

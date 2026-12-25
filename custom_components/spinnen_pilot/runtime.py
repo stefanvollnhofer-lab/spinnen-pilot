@@ -149,6 +149,17 @@ class SpiderRuntime:
         await self.async_tick()
         return entry
 
+    async def async_log_edit(self, log_id: str, kind: str, text: str) -> bool:
+        """Futter oder Grund nachtragen."""
+        for e in self.entries:
+            if e["id"] == log_id and e["kind"] in ("feeding", "refused", "skipped"):
+                e.update(kind=kind, text=text)
+                e.pop("data", None)
+                await self._save()
+                await self.async_tick()
+                return True
+        return False
+
     @callback
     def set_stage(self, stage: str) -> None:
         """Alter merken. self.cfg zuerst ändern, dann ist kein Neuladen nötig (siehe _reload)."""
@@ -196,6 +207,10 @@ class SpiderRuntime:
             "next_feeding": iso(self.next_feeding),
             "last_moult": iso(logic.last_ts(e, "moult")),
             "instar": logic.instar(e),
+            "moult_gaps": logic.moult_gaps(e),
+            "premoult_hint": logic.premoult_hint(e, c),
+            "followup": logic.followup(e, dt_util.now()),
+            "spray_due": self.climate.spray_due(dt_util.now()),
             "last_spray": iso(logic.last_ts(e, "spray")),
             "last_cleaning": iso(logic.last_ts(e, "cleaning")),
             "last_substrate": iso(logic.last_ts(e, "substrate")),

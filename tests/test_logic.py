@@ -77,6 +77,88 @@ class Feeding(unittest.TestCase):
         self.assertEqual(L.last_ts(e, "feeding"), T0)
 
 
+class Hints(unittest.TestCase):
+    def test_two_refusals_suggest_premoult(self):
+        e = []
+        L.add_entry(e, "refused", T0 - 3 * D)
+        L.add_entry(e, "feeding", T0 - 2 * D)
+        L.add_entry(e, "refused", T0 - D)
+        self.assertFalse(L.premoult_hint(e, {}))
+        L.add_entry(e, "skipped", T0 - D / 2)
+        L.add_entry(e, "refused", T0)
+        self.assertTrue(L.premoult_hint(e, {}))
+        self.assertFalse(L.premoult_hint(e, {"empty": True}))
+        L.add_entry(e, "premoult", T0 + M, data={"on": True})
+        self.assertFalse(L.premoult_hint(e, {}))
+
+    def test_moult_gaps(self):
+        e = []
+        self.assertEqual(L.moult_gaps(e), [])
+        for d in (90, 60, 25):
+            L.add_entry(e, "moult", T0 - d * D)
+        self.assertEqual(L.moult_gaps(e), [30, 35])
+
+    def test_answer_from_notification(self):
+        e = []
+        self.assertFalse(L.answered(e, "feeding", T0))
+        L.add_entry(e, "skipped", T0, data={"open": True})
+        self.assertTrue(L.answered(e, "skipped", T0))
+        self.assertFalse(L.answered(e, "feeding", T0))  # doch noch gefüttert
+        self.assertEqual(L.followup(e, T0)["kind"], "skipped")
+        self.assertIsNone(L.followup(e, T0 + 8 * D))
+        L.add_entry(e, "feeding", T0 + M, "Goldfliegen")
+        self.assertIsNone(L.followup(e, T0 + M))
+        self.assertTrue(L.answered(e, "skipped", T0 + M))
+        L.add_entry(e, "spray", T0)
+        self.assertTrue(L.answered(e, "spray", T0 + 5 * M))
+        self.assertFalse(L.answered(e, "spray", T0 + 45 * M))
+
+    def test_spray_due_after_an_hour(self):
+        c = L.Climate({})
+        for m in (0, 15, 59):
+            c.update(T0 + m * M, 25, 40, False)
+        self.assertIn("dry", c.active)
+        self.assertFalse(c.spray_due(T0 + 59 * M))
+        self.assertTrue(c.spray_due(T0 + 60 * M))
+        c.update(T0 + 61 * M, 25, 40, True)  # besprüht
+        self.assertFalse(c.spray_due(T0 + 61 * M))
+
+
+class Stock(unittest.TestCase):
+    today = T0.date()
+
+    def item(self, **o):
+        return {"food": "Goldfliegen", "count": 10, "per": 1, "bought": "2026-12-24", "keep_days": None, "counted": (T0 - D).isoformat(), **o}
+
+    def spider(self, *fed, **cfg):
+        e = []
+        for days, text in fed:
+            L.add_entry(e, "feeding", T0 + days * D, text)
+        return e, {"feed_auto": False, "feed_days": 2, **cfg}
+
+    def test_counts_only_this_food_since_counting(self):
+        s = [self.spider((-5, "Goldfliegen"), (0, "goldfliegen, halb"), (1, "Heimchen")), self.spider((0, "Goldfliegen"))]
+        r = L.stock_state([self.item(per=2)], s, self.today)
+        self.assertEqual((r["items"][0]["left"], r["week"], r["days"], r["low"]), (6, 7.0, 3, True))
+        self.assertEqual(r["text"], "Das Futter reicht noch etwa 3 Tage.")
+
+    def test_shelf_life(self):
+        s = [self.spider()]
+        self.assertEqual(L.stock_state([self.item(count=100, keep_days=9)], s, self.today)["days"], 10)
+        self.assertEqual(L.stock_state([self.item(count=None, keep_days=20)], s, self.today)["days"], 21)
+        r = L.stock_state([self.item(keep_days=9, bought="2026-12-01")], s, self.today)
+        self.assertEqual((r["days"], r["items"][0]["over"], r["text"]), (0, True, "Der Futtervorrat ist aufgebraucht."))
+
+    def test_several_foods_oldest_first(self):
+        a, b = self.item(count=5, keep_days=9), self.item(food="Heimchen", count=5)
+        self.assertEqual(L.stock_state([b, a], [self.spider()], self.today)["days"], 20)
+
+    def test_nothing_to_say(self):
+        self.assertEqual(L.stock_state([], [self.spider()], self.today)["days"], None)
+        r = L.stock_state([self.item()], [self.spider(empty=True)], self.today)
+        self.assertEqual((r["days"], r["low"], r["text"]), (None, False, ""))
+
+
 class Spray(unittest.TestCase):
     def test_jump(self):
         d = L.SprayDetector(8)

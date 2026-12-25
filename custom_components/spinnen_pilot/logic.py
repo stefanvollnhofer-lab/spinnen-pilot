@@ -50,6 +50,7 @@ DEFAULTS: dict[str, Any] = {
 ALARM_MIN = 15  # so lange muss ein Wert außerhalb liegen
 HUM_HIGH_MIN = 60  # zu feucht erst nach einer Stunde
 SENSOR_MIN = 15  # Sensor nicht erreichbar
+DRY_ASK_MIN = 60  # so lange zu trocken, dann fragt die App „Besprüht?“
 STALE_MIN = 360  # Sensor meldet sich nicht mehr
 SPRAY_WINDOW = timedelta(minutes=5)
 SPRAY_MAX_GAP = timedelta(minutes=30)  # selten meldende Sensoren: Sprung zum letzten Wert zählt so lange
@@ -179,6 +180,83 @@ def next_feeding(entries: list[dict], cfg: dict[str, Any]) -> date | None:
     return due
 
 
+def premoult_hint(entries: list[dict], cfg: dict[str, Any]) -> bool:
+    """Zweimal hintereinander verweigert: Häutungsruhe vorschlagen. Fressen, Häutung oder Häutungsruhe zählen neu."""
+    if opt(cfg, "empty"):
+        return False
+    count = 0
+    for e in reversed(entries):
+        if e["kind"] in ("feeding", "moult", "premoult"):
+            break
+        count += e["kind"] == "refused"
+    return count >= 2
+
+
+def moult_gaps(entries: list[dict]) -> list[int]:
+    """Tage zwischen den letzten Häutungen, älteste zuerst, höchstens vier."""
+    days = [parse_ts(e["ts"]).date() for e in entries if e["kind"] == "moult"]
+    return [(b - a).days for a, b in zip(days, days[1:])][-4:]
+
+
+def followup(entries: list[dict], now: datetime) -> dict | None:
+    """Aus der Handymeldung beantwortet, Futter oder Grund fehlt noch."""
+    e = last(entries, "feeding", "refused", "skipped")
+    if e and (e.get("data") or {}).get("open") and now - parse_ts(e["ts"]) < timedelta(days=7):
+        return {"id": e["id"], "kind": e["kind"]}
+    return None
+
+
+def answered(entries: list[dict], kind: str, now: datetime) -> bool:
+    """Diese Antwort ist schon eingetragen (doppelt getippt oder in der App erledigt)."""
+    if kind == "spray":
+        ts = last_ts(entries, "spray")
+        return bool(ts and now - ts < timedelta(minutes=30))
+    ts = last_ts(entries, *(("feeding",) if kind == "feeding" else ("feeding", "refused", "skipped")))
+    return bool(ts and ts.date() >= now.date())
+
+
+# ---------------------------------------------------------------- Futtervorrat
+STOCK_LOW_DAYS = 5
+STOCK_MAX_DAYS = 120
+
+
+def stock_state(items: list[dict], spiders: list[tuple[list[dict], dict]], today: date) -> dict[str, Any]:
+    """Was ist noch da und wie lange reicht es?
+
+    items: {food, count (None = Zuchtansatz, reicht bis zum Ablauf), per, bought, keep_days, counted (Zeitpunkt der Zählung)}
+    spiders: (Tagebuch, Einstellungen) je Terrarium. Eine Portion ist eine Fütterung einer Spinne.
+    """
+    out = []
+    for i in items:
+        since, name = parse_ts(i["counted"]), i["food"].casefold()
+        fed = sum(1 for entries, _ in spiders for e in entries
+                  if e["kind"] == "feeding" and parse_ts(e["ts"]) > since and e["text"].split(",")[0].strip().casefold() == name)
+        left = None if i["count"] is None else max(0, i["count"] - fed * i["per"])
+        until = date.fromisoformat(i["bought"]) + timedelta(days=i["keep_days"]) if i["keep_days"] else None
+        out.append({**i, "left": left, "until": until.isoformat() if until else None, "over": bool(until and until < today)})
+    need = sum(1 / feed_days(entries, cfg) for entries, cfg in spiders if not opt(cfg, "empty") and not in_premoult(entries))
+    days = None
+    if out and need:
+        portions = [[date.fromisoformat(i["until"]) if i["until"] else date.max, float("inf") if i["left"] is None else i["left"] / i["per"]]
+                    for i in out]
+        portions.sort(key=lambda p: p[0])  # was zuerst abläuft, wird zuerst verfüttert
+        for days in range(STOCK_MAX_DAYS + 1):
+            open_need = need
+            for p in portions:
+                if p[0] >= today + timedelta(days=days):
+                    used = min(p[1], open_need)
+                    p[1] -= used
+                    open_need -= used
+            if open_need > 1e-6:
+                break
+    low = days is not None and days <= STOCK_LOW_DAYS
+    return {
+        "items": sorted(out, key=lambda i: i["food"].casefold()), "week": round(need * 7, 1), "days": days, "low": low,
+        "text": "" if not low else "Der Futtervorrat ist aufgebraucht." if not days
+        else f"Das Futter reicht noch etwa {days} {'Tag' if days == 1 else 'Tage'}.",
+    }
+
+
 # ---------------------------------------------------------------- Besprühen
 class SprayDetector:
     """Erkennt einen schnellen Anstieg der Luftfeuchte."""
@@ -223,6 +301,10 @@ class Climate:
             self._since.pop(key, None)
             return False
         return now - self._since.setdefault(key, now) >= timedelta(minutes=minutes)
+
+    def spray_due(self, now: datetime) -> bool:
+        """Schon länger zu trocken: ans Besprühen erinnern."""
+        return "dry" in self.active and now - self._since.get("dry", now) >= timedelta(minutes=DRY_ASK_MIN)
 
     def update(self, now: datetime, temp: float | None, hum: float | None, paused: bool,
                temp_age: float | None = None, hum_age: float | None = None) -> list[str]:
